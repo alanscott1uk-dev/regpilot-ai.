@@ -247,6 +247,17 @@ test('scheduled inventory history is visible only in the authorised workspace an
 test('an operator can page through every inventory read and preview the hosted GitHub settings',async()=>{
  setup();const f=await assuranceFixture();
  try{
+  const list=async(input:RequestInfo|URL)=>{
+   const url=new URL(String(input));
+   if(url.pathname.endsWith('/oauth/token'))return Response.json({access_token:'fixture-linked',expires_in:3600});
+   assert.ok(url.pathname.endsWith('/accounts'));assert.equal(url.searchParams.get('external_user_id'),'regpilot-'+f.a.id);
+   assert.equal(url.searchParams.get('app'),null);assert.equal(url.searchParams.get('include_credentials'),'false');
+   return Response.json({data:[{id:'apn_first',app:{name_slug:'github'},healthy:false},{id:'apn_second',app:{name_slug:'github'},dead:true}],page_info:{total_count:2}});
+  };
+  const grants=await productMonitorCommand(f.o,{op:'LINKED_PRODUCTS'},list);
+  assert.ok('products' in grants&&grants.products?.some(row=>'available' in row&&row.available===1&&row.accounts===2&&row.app==='github'));
+  assert.doesNotMatch(JSON.stringify(grants),/apn_first|apn_second/);
+  await assert.rejects(productMonitorCommand(f.out,{op:'LINKED_PRODUCTS'},async()=>{assert.fail('unprivileged requests must not reach the broker');}));
   const keys=new Set<string>();
   for(let offset=0;offset<productReads.length;offset+=40){
    const page=await productMonitorCommand(f.o,{op:'SEARCH',q:'',offset});

@@ -7,7 +7,7 @@ import type {AuthorizedContext} from './authorization';
 import {connectorScopeHash} from './connector-verification';
 import {readRecordKeys} from '../connectors/operational-records';
 import {CollectionError} from '../connectors/collection-error';
-import {pdAccount,pdAccounts,pdAction,pdApp,pdConfig,pdLink,readProduct,productObservation,sampleHash} from '../connectors/pipedream';
+import {linkedProductReads,pdAccount,pdAccounts,pdAction,pdApp,pdConfig,pdLink,readProduct,productObservation,sampleHash} from '../connectors/pipedream';
 import {recipeFor,productSearch,productTotal} from '../connectors/product-recipes';
 import {connectorsEnabled} from './connector-flags';
 import {resourcePolicy,resourceProfile} from '../connectors/resource-control';
@@ -19,6 +19,7 @@ const selection=z.object({app:pdApp,action:pdAction});
 const chooseAccount=selection.extend({account:pdAccount,policy:resourcePolicy.optional()});
 const monitor=z.object({id:z.uuid(),version:z.number().int().positive()});
 export const productCommand=z.discriminatedUnion('op',[
+ z.object({op:z.literal('LINKED_PRODUCTS')}).strict(),
  z.object({op:z.literal('SCHEDULES'),after:z.uuid().optional()}),
  z.object({op:z.literal('SEARCH'),q:z.string().max(100).default(''),offset:z.number().int().min(0).max(10000).default(0)}),
  selection.extend({op:z.literal('CONNECT')}),selection.extend({op:z.literal('ACCOUNTS')}),
@@ -75,6 +76,7 @@ export async function productMonitorCommand(ctx:AuthorizedContext,input:unknown,
   });
  }
  const cfg=pdConfig();if(!connectorsEnabled()||!cfg)throw new IntelligenceError('Connect the Pipedream project in deployment settings to enable hosted reads.',503);
+ if(cmd.op==='LINKED_PRODUCTS')return {products:await linkedProductReads(org,fetcher)};
  if(cmd.op==='START_RENEWAL'||cmd.op==='VERIFY_RENEWAL'){
   const row=await db.evidenceConnector.findFirst({where:{id:cmd.id,organizationId:org,version:cmd.version,provider:'PIPEDREAM_READ',enabled:false,failureCode:'CREDENTIAL_REJECTED',control:{enabled:true}}});
   if(!row)throw new IntelligenceError('Refresh the list of paused product monitors.',409);

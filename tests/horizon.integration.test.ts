@@ -104,7 +104,14 @@ test('independent site applicability assessment keeps the shortlist blind until 
   });
   const report:HorizonReport={format:'regpilot-horizon-v1',generatedAt:stamp,windowStart:new Date(Date.now()-30*86400000).toISOString(),codeCommit:null,runId:null,
    previousAvailable:false,items,limitations:[],feeds:PUBLISHERS.map(p=>({id:p.id,state:'available',checkedAt:stamp,total:20,retrieved:20,reason:null}))};
-  const start={action:'START',requestKey:randomUUID(),scope:'Licensed wholesale supply of human medicines at a Scottish site.'};
+  const broad={...report,items:report.items.map((item,i)=>i%2===0?{...item,publisherIds:['dsit'],title:'Digital services: provider guidance'}:item)};
+  const digital=await changeApplicabilityAssessment(f.o,{action:'START',requestKey:randomUUID(),scope:'Operating a software platform serving companies in the UK.'},async()=>broad);
+  assert.equal((await applicabilityAssessment(f.ad,digital.id)).selected?.profile,'uk-digital-services');
+  const overseas={...report,items:report.items.map((item,i)=>i%2===0?{...item,publisherIds:['eu-ema'],kind:'Medicine shortage' as const}:item)};
+  const cross=await changeApplicabilityAssessment(f.o,{action:'START',profile:'international-medicines',requestKey:randomUUID(),scope:'Manufacturing medicines for European and UK markets.'},async()=>overseas);
+  assert.ok((await applicabilityAssessment(f.ad,cross.id)).selected?.rows.some(r=>r.publishers.includes('eu-ema')));
+  assert.deepEqual((await applicabilityAssessment(f.ad,undefined,'uk-digital-services')).recent.map(r=>r.id),[digital.id]);
+  const start={action:'START',profile:'scottish-pharma-wholesale',requestKey:randomUUID(),scope:'Licensed wholesale supply of human medicines at a Scottish site.'};
   const saved=await changeApplicabilityAssessment(f.o,start,async()=>report);
   assert.deepEqual(await changeApplicabilityAssessment(f.o,start,async()=>{throw Error('An exact retry should reuse its frozen sample');}),saved);
   await assert.rejects(changeApplicabilityAssessment(f.o,{...start,scope:'A different site scope recorded on the same request.'},async()=>report),rejects(409));

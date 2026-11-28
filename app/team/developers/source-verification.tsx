@@ -75,6 +75,9 @@ export default function SourceVerification({workspace,locked}:{workspace:ReturnT
  {visible.length===0&&<p>No connections match this filter.</p>}
  <ul>{visible.map(row=><li key={row.id}>
  <strong>{row.product}</strong> · {row.target} · {row.qualified?'Qualified':row.gaps.map(key=>monitoringGaps[key]).join(' · ')}
+ <p>{row.readReceipt?'Verified read · '+row.readReceipt.at+' · '+row.readReceipt.mode.toLowerCase():'Awaiting a verified read for this configuration.'}
+ {row.failedControlReceipt&&<> · Failed checks observed on {row.failedControlReceipt.at}: {row.failedControlReceipt.checks.join(', ')} <button type="button" onClick={()=>void downloadReading(row.failedControlReceipt!.id)}>Download failed-check receipt</button></>}
+ {' · '}{row.verifiedRecoveries} verified credential recoveries</p>
  {row.renewHostedAccount&&<> · <a href={'/team/developers?'+new URLSearchParams({organizationId:org,monitor:row.id})+'#managed-connection'}>Renew this provider account</a></>}
  <button type="button" onClick={()=>{select(row.id);void read('proof',row.id);}}>Inspect connection {row.id.slice(0,8)}</button>
  </li>)}</ul><button type="button" onClick={()=>exportPortfolio(score)}>Download full monitoring benchmark</button></>}</>}

@@ -10,6 +10,7 @@ import styles from '../questionnaires/questionnaires.module.css';
 
 type Grant={id:string;name:string;healthy:boolean;canVerify:boolean};
 type Preview={repositoryChecks?:PilotReceipt['checks'];providerHealth?:boolean|null;count:number;digest:string;reviewDigest?:string;checks?:{id:string;label:string;status:string;observed:string}[];observable?:boolean};
+type LinkedProduct=Pick<ProductRead,'app'|'action'|'name'|'family'>&{accounts:number;available:number};
 type Schedule={id:string;product:string;action:string;control:string;state:string;failureCode:string|null;lastSuccessAt:string|null;nextRunAt:string|null};
 type Paused={id:string;version:number;repository:string};
 export default function ProductMonitors({workspace,controls}:{workspace:ReturnType<typeof useWorkspaceContext>;controls:{id:string;title:string}[]}){
@@ -32,6 +33,16 @@ export default function ProductMonitors({workspace,controls}:{workspace:ReturnTy
    const r=await request('/api/workspace/product-monitors',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({organizationId,op:'SCHEDULES',after})});
    if(valid())setSchedulePage({org:organizationId,rows:r.schedules,next:r.next,asOf:r.asOf});
   }catch(e){if(valid())setError(e instanceof Error?e.message:'Could not load hourly schedules.');}
+  finally{if(valid())setBusy(false);}
+ }
+ const [linked,setLinked]=useState<{org:string;rows:LinkedProduct[]}|null>(null);
+ const linkedRows=linked?.org===organizationId?linked.rows:null;
+ async function discoverLinked(){
+  const valid=capture();setBusy(true);setError('');setLinked(null);
+  try{
+   const result=await request('/api/workspace/product-monitors',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({organizationId,op:'LINKED_PRODUCTS'})});
+   if(valid())setLinked({org:organizationId,rows:result.products});
+  }catch(e){if(valid())setError(e instanceof Error?e.message:'Could not find linked products.');}
   finally{if(valid())setBusy(false);}
  }
  const utc=(value:string)=>new Date(value).toISOString().replace('T',' ').slice(0,19);
@@ -84,6 +95,13 @@ export default function ProductMonitors({workspace,controls}:{workspace:ReturnTy
    {history.latestError&&<p role="status">The latest attempt failed ({history.latestError}). {history.latestError==='CREDENTIAL_REJECTED'?'Review the grant and renew the original account.':'Inspect the failure and next scheduled attempt in the connection history.'}</p>}
    {history.action==='list-repositories'&&<a href={'/team/trials?'+new URLSearchParams({organizationId,participant:'github'})}>Review a GitHub receipt with an assessor</a>}
   </section>}
+  {enabled&&<button type="button" disabled={busy} onClick={()=>discoverLinked()}>Find products already connected</button>}
+  {linkedRows&&<section aria-label="Linked product reads"><h3>Linked products</h3>
+   {linkedRows.length?<><p>{new Set(linkedRows.map(r=>r.family)).size} distinct products have a linked account. Select a read to preview evidence and approve hourly collection.</p>
+   <ul>{linkedRows.map(row=><li key={row.app+'/'+row.action}><button type="button" disabled={busy} onClick={()=>{
+    if(current?.app===row.app&&current?.action===row.action)return;
+    clearSelection();setOffset(0);setSelected('');setProducts([]);setMatches(null);setLinkedProduct(row.app+'/'+row.action);setQuery(row.app+' '+row.action);
+   }}>{row.name} · {row.action}</button> · {row.available} of {row.accounts} linked accounts available for verification</li>)}</ul></>:<p>No linked accounts match a supported inventory read in this workspace.</p>}</section>}
   <button type="button" disabled={busy} onClick={()=>loadSchedules()}>{page?'Refresh hourly schedules':'View approved hourly schedules'}</button>
   {page&&<section aria-label="Approved hourly schedules"><h3>Approved hourly schedules</h3>
    {page.rows.length?<><p>As of {utc(page.asOf)} UTC</p><table><thead><tr><th>Product and control</th><th>Collection status</th><th>Last successful read (UTC)</th><th>Next due (UTC)</th></tr></thead>

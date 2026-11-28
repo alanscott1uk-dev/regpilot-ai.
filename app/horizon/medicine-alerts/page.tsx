@@ -4,8 +4,8 @@ export const dynamic='force-dynamic',runtime='nodejs',maxDuration=120;
 export const metadata={title:'Medicines alert routing · RegPilot'};
 export default async function MedicineAlerts(){
  const report=await medicineAlertRouting().catch(()=>null),counts=report?.counts;
- return <main className={css.main}><nav className={css.nav}><a href="/horizon?view=scottish-medicines-only">Scottish medicines-only view</a><a href="/horizon/coverage">Publisher coverage</a></nav>
- <header className={css.header}><h1>Where Scottish wholesale alerts go</h1><p>For a wholesaler handling human medicines, compare the main review list and the separate weekly device circulars with the MHRA’s own publication categories.</p></header>
+ return <main className={css.main}><nav className={css.nav}><a href="/horizon?view=international-medicines">Medicines safety and supply</a><a href="/horizon/coverage">Publisher coverage</a></nav>
+ <header className={css.header}><h1>MHRA medicines and device alert routing</h1><p>Compare the medicines review list and weekly device circulars with the MHRA’s publication categories.</p></header>
  {report?<><section className={css.panel}><h2>Current publisher sample</h2><p>{report.method} Mixed updates stay in the main view. An operator still needs to check the affected products, stock and site activities.</p>
  {counts?<><p><strong>{counts.kept} of {counts.medicines} medicines notices</strong> reached the medicines review list. <strong>{counts.listedSeparately} of {counts.devices} device notices</strong> are available in the separate list.</p>
  <p>The broader wholesale view included {counts.devicesInBroadView} of these device notices in its main list. The medicines-only view included {counts.devicesInMedicinesView}. {counts.missing} sampled notices were missing from collection.</p></>:<p>Both publisher indexes and a measurable sample are needed for totals.</p>}

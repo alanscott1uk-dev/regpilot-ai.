@@ -7,7 +7,7 @@ import {evaluateResource,profiles,suggestResourceFields,type ResourcePolicy} fro
 import {githubInventoryChecks} from './github-inventory-checks';
 import {githubTarget} from './github';
 import {atStep} from './collection-step';
-import {productActionUrl,type ProductRead} from './product-recipes';
+import {productActionUrl,productReads,type ProductRead} from './product-recipes';
 import type {Observation} from './observation';
 
 export const pdAccount=z.string().regex(/^apn_[A-Za-z0-9]{1,90}$/);
@@ -15,8 +15,9 @@ export const pdApp=z.string().regex(/^[a-z0-9_]{1,78}$/);
 export const pdAction=z.string().regex(/^[a-z0-9-]{1,118}$/);
 const user=(org:string)=>'regpilot-'+z.uuid().parse(org);
 const accountRow=z.object({id:pdAccount,healthy:z.boolean().nullish(),dead:z.boolean().nullish(),error:z.unknown().optional(),app:z.object({name_slug:z.string()}),name:z.string().nullable().optional(),updated_at:z.string().optional()});
-export async function pdAccounts(org:string,app:string,fetcher:typeof fetch=fetch){
- const params=new URLSearchParams({external_user_id:user(org),app:pdApp.parse(app),include_credentials:'false',limit:'100'});
+async function accountRows(org:string,app:string|null,fetcher:typeof fetch){
+ const params=new URLSearchParams({external_user_id:user(org),include_credentials:'false',limit:'100'});
+ if(app!==null)params.set('app',pdApp.parse(app));
  const accounts:z.infer<typeof accountRow>[]=[];
  const cursors=new Set<string>(),accountIds=new Set<string>();
  let expected:number|undefined;
@@ -37,8 +38,7 @@ export async function pdAccounts(org:string,app:string,fetcher:typeof fetch=fetc
   }
   if(expected!==undefined&&accounts.length>expected)throw new CollectionError('INVALID_RESPONSE');
   if(expected===accounts.length||(expected===undefined&&raw.data.length<100)){
-   return accounts.filter(r=>r.app.name_slug===app)
-    .map(r=>({id:r.id,name:r.name||r.id,healthy:r.healthy===true&&!r.dead&&!r.error,canVerify:!r.dead&&!r.error,providerHealth:r.healthy??null,dead:r.dead===true,errorCode:r.error?pdFailure(r.error,'PROVIDER_REPORTED_ERROR'):null,updatedAt:r.updated_at??null}));
+   return app===null?accounts:accounts.filter(r=>r.app.name_slug===app);
   }
   if(!raw.data.length)throw new CollectionError('INVALID_RESPONSE');
   const next=raw.page_info?.end_cursor;
@@ -46,6 +46,23 @@ export async function pdAccounts(org:string,app:string,fetcher:typeof fetch=fetc
   cursors.add(next);params.set('after',next);
  }
  throw new CollectionError('SCOPE_LIMIT');
+}
+export async function pdAccounts(org:string,app:string,fetcher:typeof fetch=fetch){
+ const rows=await accountRows(org,app,fetcher);
+ return rows.map(r=>({id:r.id,name:r.name||r.id,healthy:r.healthy===true&&!r.dead&&!r.error,canVerify:!r.dead&&!r.error,providerHealth:r.healthy??null,dead:r.dead===true,errorCode:r.error?pdFailure(r.error,'PROVIDER_REPORTED_ERROR'):null,updatedAt:r.updated_at??null}));
+}
+
+// Discovery only lists supported reads for grants already linked to the authenticated workspace.
+export async function linkedProductReads(org:string,fetcher:typeof fetch){
+ const rows=await accountRows(org,null,fetcher);
+ const linked=new Map<string,{accounts:number;available:number}>();
+ for(const row of rows){
+  const counts=linked.get(row.app.name_slug)??{accounts:0,available:0};
+  counts.accounts++;
+  if(!row.dead&&!row.error)counts.available++;
+  linked.set(row.app.name_slug,counts);
+ }
+ return productReads.filter(recipe=>linked.has(recipe.app)).map(({app,action,name,family})=>({app,action,name,family,...linked.get(app)!}));
 }
 export async function pdLink(org:string,app:string,fetcher:typeof fetch=fetch){
  const r=await pdRequest('connect:tokens:create','/tokens',fetcher,{external_user_id:user(org),app_id:pdApp.parse(app),expires_in:900,scope:accountLinkScopes});

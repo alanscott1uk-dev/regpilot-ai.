@@ -13,9 +13,24 @@ export function searchPhrases(search: string) {
 }
 
 export const wholesaleView=z.enum(['scottish-pharma-wholesale','scottish-medicines-only']);
-export type WholesaleView=z.infer<typeof wholesaleView>;
+type WholesaleView=z.infer<typeof wholesaleView>;
+export const businessView=z.enum(['uk-digital-services','uk-retail','uk-manufacturing','uk-employment','uk-business-tax','international-medicines',...wholesaleView.options]);
+export type BusinessView=z.infer<typeof businessView>;
+export const businessLabels:Record<BusinessView,string>={
+ 'uk-digital-services':'Software and digital services · UK',
+ 'uk-retail':'Retail and consumer products · UK',
+ 'uk-manufacturing':'Manufacturing and product safety · UK',
+ 'uk-employment':'Employers and workplace safety · UK',
+ 'uk-business-tax':'Business tax and company reporting · UK',
+ 'international-medicines':'Medicines safety and supply · UK, EU and US',
+ 'scottish-pharma-wholesale':'Medicines and devices · Scotland',
+ 'scottish-medicines-only':'Medicines only · Scotland'
+};
+export function profileIncludesPublisher(view:BusinessView,id:string){
+ return view==='international-medicines'||(id!=='us-fda'&&id!=='eu-ema');
+}
 export const watchlistFilters = z.object({
-  siteView:wholesaleView.optional(),
+  siteView:businessView.optional(),
   publisher: z.string().refine(id => id === '' || publishers.has(id)),
   kind: z.union([z.literal(''), itemSchema.shape.kind]),
   topic: z.string().refine(id => id === '' || topics.has(id)),
@@ -71,8 +86,32 @@ export function scottishPharmaReason(item:HorizonItem,view:WholesaleView='scotti
  const phrase=matchingPhrase(item,medicinesTerms);
  return phrase?'Matched “'+phrase+'” in a selected official source':null;
 }
+const sectorSignals={
+ 'uk-digital-services':{publishers:['dsit','cma','business-trade'],terms:['digital services','software','cyber security','cybersecurity','personal data','artificial intelligence','online platforms','data protection','digital markets']},
+ 'uk-retail':{publishers:['cma','product-safety','business-trade'],terms:['consumer','consumers','retail','retailers','product recall','product safety','online marketplace','online marketplaces','consumer protection']},
+ 'uk-manufacturing':{publishers:['hse','product-safety','environment-agency','defra','business-trade'],terms:['manufacturing','manufacturers','machinery','industrial emissions','product safety','work equipment','product recall','industrial waste']},
+ 'uk-employment':{publishers:['hse','dwp','hmrc','home-office','business-trade'],terms:['employer','employers','workers','workplace','employment','payroll','right to work','minimum wage']},
+ 'uk-business-tax':{publishers:['hmrc','companies-house'],terms:['corporation tax','vat','company accounts','annual accounts','confirmation statement','payroll','making tax digital','companies house']}
+};
+export function businessViewReason(item:HorizonItem,view:BusinessView){
+ if(view==='scottish-medicines-only'||view==='scottish-pharma-wholesale')return scottishPharmaReason(item,view);
+ if(view==='international-medicines'){
+  if(item.publisherIds.includes('eu-ema')&&item.kind==='Medicine shortage')return 'European Medicines Agency human medicine shortage';
+  if(item.publisherIds.includes('us-fda')&&item.path.startsWith('/us-fda/drug-'))return 'US FDA drug enforcement notice';
+  if(item.publisherIds.includes('mhra')&&(item.path.startsWith('/drug-safety-update/')||item.kind==='Safety alert'))return 'MHRA medicines and healthcare safety publication';
+  if(item.publisherIds.some(id=>['mhra','dhsc','home-office','ukhsa','uksi','ssi','wsi','nisr'].includes(id))){
+   const term=matchingPhrase(item,[...medicinesTerms,'good manufacturing practice','medicine shortage','drug recall']);
+   if(term)return 'Medicines publication matching “'+term+'”';
+  }
+  return null;
+ }
+ const {publishers,terms}=sectorSignals[view];
+ if(!item.publisherIds.some(id=>publishers.includes(id)||['uksi','ssi','wsi','nisr'].includes(id)))return null;
+ const match=matchingPhrase(item,terms);
+ return match?'Matched “'+match+'” in the title or summary':null;
+}
 export function matchesHorizonView(item: HorizonItem, filters: HorizonFilters, generatedAt: string, hasDecision: boolean) {
-  if(filters.siteView&&!scottishPharmaReason(item,filters.siteView))return false;
+  if(filters.siteView&&!businessViewReason(item,filters.siteView))return false;
   if (filters.publisher && !item.publisherIds.includes(filters.publisher)) return false;
   if (filters.kind && item.kind !== filters.kind) return false;
   if (filters.topic && !rankItem(item, [filters.topic]).suggested) return false;

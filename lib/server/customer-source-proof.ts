@@ -91,7 +91,7 @@ export async function customerSourceProof(ctx:AuthorizedContext,id:string,includ
   const inference=binding?.action==='ai.provider-linked'?await tx.auditEvent.findFirst({where:{...audit,action:'ai.customer-inference',AND:[{details:{path:['version'],equals:row.version}},{details:{path:['bindingId'],equals:binding.id}}]},orderBy:[{createdAt:'desc'},{id:'desc'}],select:{id:true}}):null;
   const depth=await monitoringDepth(tx,ctx.organizationId,id,scopeHash,row.version,row.intervalHours,captures,rotations);
   let managedSlug:string|undefined;
-  if(row.provider==='PIPEDREAM_READ'&&latest){
+  if(row.provider==='PIPEDREAM_READ'){
    const target=readRecordKeys('PIPEDREAM_READ',row.repository,row.branch);
    managedSlug=(await import('../connectors/product-recipes')).recipeFor(target.scope,target.record)?.family;
   }
@@ -121,7 +121,12 @@ export async function customerBenchmarkPage(ctx:AuthorizedContext,after?:string)
  const connections=[];
  for(const {id,repository,provider,enabled,failureCode} of page.slice(0,8)){
   const p=await customerSourceProof(ctx,id,false);
-  connections.push({id,target:repository,paused:!enabled,renewHostedAccount:provider==='NANGO_SYNC'&&failureCode==='CREDENTIAL_REJECTED',product:p.productKey??p.provider,qualified:p.qualifies,gaps:p.gaps,category:p.category,latestScheduledAt:p.depth.latestScheduledAt,cadenceReceipts:p.depth.cadenceReceipts,scheduledReads:p.depth.scheduledReads,
+  const reads=p.depth.reads.filter(read=>read.version===p.version);
+  const latestRead=reads.reduce<typeof reads[number]|null>((latest,read)=>!latest||read.at>latest.at?read:latest,null);
+  const observedFailure=reads.find(read=>read.checks.some(check=>check.status==='FAIL'));
+  connections.push({readReceipt:latestRead?{id:latestRead.id,at:latestRead.at,mode:latestRead.mode}:null,
+   failedControlReceipt:observedFailure?{id:observedFailure.id,at:observedFailure.at,checks:observedFailure.checks.filter(check=>check.status==='FAIL').map(check=>check.label)}:null,
+   id,target:repository,paused:!enabled,renewHostedAccount:provider==='NANGO_SYNC'&&failureCode==='CREDENTIAL_REJECTED',product:p.productKey??p.provider,qualified:p.qualifies,gaps:p.gaps,category:p.category,latestScheduledAt:p.depth.latestScheduledAt,cadenceReceipts:p.depth.cadenceReceipts,scheduledReads:p.depth.scheduledReads,
    failures:p.depth.failures.length,verifiedRecoveries:p.depth.recoveries.length,checkedAt:p.checkedAt});
  }
  return {organizationId:ctx.organizationId,target:500,connections,after:page.length>8?page[7].id:null};
