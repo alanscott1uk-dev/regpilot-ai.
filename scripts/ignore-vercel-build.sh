@@ -42,6 +42,7 @@ if [ "$VERCEL_GIT_COMMIT_REF" = "feature/traceability-benchmark-batch-20261106" 
       'Give operators and assessors a dedicated trial overview and history|14ec8ea426edf20f525e61f0fe4fe70ba7077596') exit 1 ;;
       'Extend GitHub evidence and page through all hosted product reads|16a9219f7275a60357da3d4f225af93277647108') exit 1 ;;
       'Expand market intelligence and discover existing workspace integrations|02610255d4c33d46e027e1097ffaa1cc1d8a8b66') exit 1 ;;
+      'Verify dated market publications and export source evidence across UK EU and US views|b3cd543837f6dc99d834387b144c195cdf9b51ae') exit 1 ;;
     esac
   fi
   exit 0

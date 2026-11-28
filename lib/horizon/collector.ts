@@ -33,11 +33,7 @@ export async function boundedJson(url:string,fetcher:typeof fetch=fetch,max=2_00
 const MAX_SEARCH_PAGE = 1500;
 const MIN_SEARCH_PAGE = 50;
 
-async function readSearchPage(
- publisher: string, windowStart: string, generatedAt: string, offset: number,
- count: number, read: (url:string)=>Promise<Response>,
-) {
- for (;;) {
+export function govPublicationQuery(publisher:string,windowStart:string,generatedAt:string,offset:number,count:number){
   const params = new URLSearchParams({
    filter_organisations: publisher,
    filter_public_timestamp: 'from:'+windowStart.slice(0,10)+',to:'+generatedAt,
@@ -45,8 +41,16 @@ async function readSearchPage(
    count: String(count), start: String(offset),
    fields: 'title,link,description,public_timestamp,content_store_document_type,organisations',
   });
+ return 'https://www.gov.uk/api/search.json?'+params;
+}
+
+async function readSearchPage(
+ publisher: string, windowStart: string, generatedAt: string, offset: number,
+ count: number, read: (url:string)=>Promise<Response>,
+) {
+ for (;;) {
   try {
-   const raw = await boundedJson('https://www.gov.uk/api/search.json?'+params, url=>read(String(url)));
+   const raw = await boundedJson(govPublicationQuery(publisher,windowStart,generatedAt,offset,count), url=>read(String(url)));
    if (!Array.isArray(raw?.results) || raw.results.length > count || !Number.isSafeInteger(raw.total) || raw.total < 0) {
     throw new CollectionError('INVALID_RESPONSE_SHAPE');
    }

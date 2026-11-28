@@ -45,6 +45,9 @@ jobs:
       - name: Measure discovery against MHRA and the four UK legislative indexes
         if: ${{ !cancelled() && hashFiles('artifacts/horizon.json') != '' }}
         run: node --import tsx scripts/assess-mhra-indexes.mjs
+      - name: Verify official market sources across five business activities
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/verify-market-publications.ts
       - name: Verify real GitHub API contract with repository-scoped credentials
         if: ${{ !cancelled() }}
         env:
