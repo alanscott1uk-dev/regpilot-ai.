@@ -2,6 +2,7 @@ import {marketSample,type SampleMarket} from '../../../lib/server/market-source-
 import {ukMarketPublishers} from '../../../lib/horizon/market-publications';
 import {getProfile} from '../../../lib/audit-catalogue/catalogue';
 import {marketSectors,type MarketSector} from '../../../lib/horizon/market-sources';
+import CompareReadings from './compare';
 import css from '../../integration-directory/directory.module.css';
 
 export const dynamic='force-dynamic';
@@ -24,7 +25,8 @@ export default async function Markets({searchParams}:{searchParams:Promise<{sect
  {sample?<><p>{sample.selection} {sample.start} to {sample.end}.</p>
  <p>{sample.total===null?(sample.more?'Showing the 10 most recent matching documents.':sample.records.length+' matching documents.'):'Showing '+sample.records.length+' of '+sample.total+' publications.'} Checked {sample.checkedAt.slice(0,16).replace('T',' ')} UTC.</p>
  <ul>{sample.records.map(row=><li key={row.id}><a href={row.url}>{row.title}</a><p>{row.date} · {market==='EU'?'Cites ':''}{row.detail}{market!=='UK'&&' · '+row.id}</p></li>)}</ul>
- <a href={sample.source}>View the official source data</a> · <a href={'/api/horizon/markets?'+new URLSearchParams({market,sector,sha256:result!.sha256})}>Download source evidence</a></>:<p>The official source sample is unavailable. <a href={official}>Open the publisher</a></p>}</section>
+ <a href={sample.source}>View the official source data</a> · <a href={'/api/horizon/markets?'+new URLSearchParams({market,sector,sha256:result!.sha256})}>Download source evidence</a>
+ <CompareReadings key={result!.sha256} current={sample}/></>:<p>The official source sample is unavailable. <a href={official}>Open the publisher</a></p>}</section>
  {market!=='US'&& <section className={css.panel}><h2>Selected {market} instruments</h2><p>Open the indexed provisions and check the official text for scope and amendments.</p>
  <ul>{references.map(p=>p&&<li key={p.id}><a href={'/audit-programmes/frameworks/'+p.id}>{p.name}</a> · {p.count} indexed provisions · <a href={p.url}>Official text</a></li>)}</ul></section>}</main>;
 }

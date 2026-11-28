@@ -65,8 +65,13 @@ export async function myCsfWorkspace(c:AuthorizedContext,kind:HitrustTier,id='',
   const pages=Math.max(1,Math.ceil(filtered.length/15)),current=Math.max(1,Math.min(pages,page)),shown=filtered.slice((current-1)*15,current*15);
   const mappings=await tx.myCsfMapping.findMany({where:{connectionId:a.id,organizationId:c.organizationId},include:{evidence:{select:{filename:true,reviewVersion:true,reviewStatus:true,reviewerId:true,uploadedById:true,scanStatus:true,sha256:true}}},orderBy:{id:'asc'}});
   const hashes=new Map(all.map(x=>[x.buid,x.hash]));
-  const projected=mappings.map(m=>({id:m.id,buid:m.buid,version:m.version,evidenceId:m.evidenceId,filename:m.evidence.filename,levels:m.levels,reason:m.reason,mappedBy:m.mappedBy,approved:!!m.approvedBy,exported:!!m.exportedAt,remoteDocument:m.remoteDocumentId,
-   stale:hashes.get(m.buid)!==m.requirementHash||m.evidence.sha256!==m.sha256||m.evidence.reviewVersion!==m.evidenceVersion||m.evidence.reviewStatus!=='APPROVED'||m.evidence.scanStatus!=='CLEAN'||!m.evidence.reviewerId||m.evidence.reviewerId===m.evidence.uploadedById}));
+  const projected=mappings.map(m=>({id:m.id,buid:m.buid,version:m.version,evidenceId:m.evidenceId,filename:m.evidence.filename,levels:m.levels,reason:m.reason,mappedBy:m.mappedBy,approved:!!m.approvedAt&&!!m.approvedBy&&m.approvedBy!==m.mappedBy,exported:!!m.exportedAt&&remoteId.safeParse(m.remoteDocumentId).success,remoteDocument:m.remoteDocumentId,
+   stale:hashes.get(m.buid)!==m.requirementHash||m.evidence.sha256!==m.sha256||m.evidence.reviewVersion!==m.evidenceVersion||m.evidence.reviewStatus!=='APPROVED'||m.evidence.scanStatus!=='CLEAN'||!m.evidence.uploadedById||!m.evidence.reviewerId||m.evidence.reviewerId===m.evidence.uploadedById}));
+  const currentMappings=projected.filter(m=>!m.stale);
+  const covered=new Set(currentMappings.map(m=>m.buid)).size;
+  const coverage={mapped:covered,unmapped:hashes.size-covered,
+   approved:new Set(currentMappings.filter(m=>m.approved).map(m=>m.buid)).size,
+   linked:new Set(currentMappings.filter(m=>m.approved&&m.exported).map(m=>m.buid)).size};
   const earlier=canEdit&&shown.length?await tx.myCsfMapping.findMany({where:{organizationId:c.organizationId,connectionId:{not:a.id},approvedBy:{not:null},buid:{in:shown.map(r=>r.buid)},requirementHash:{in:shown.map(r=>r.hash)}},
    select:{buid:true,requirementHash:true,evidenceId:true,evidenceVersion:true,sha256:true,connection:{select:{id:true,name:true,tier:true}},evidence:{select:{filename:true,reviewVersion:true,reviewerId:true,uploadedById:true,reviewStatus:true,scanStatus:true,sha256:true}}},orderBy:{approvedAt:'desc'},take:150}):[];
   const reuse=earlier.filter(m=>hashes.get(m.buid)===m.requirementHash&&m.evidence.reviewVersion===m.evidenceVersion&&m.evidence.sha256===m.sha256&&m.evidence.reviewStatus==='APPROVED'&&m.evidence.scanStatus==='CLEAN'&&m.evidence.reviewerId&&m.evidence.uploadedById&&m.evidence.reviewerId!==m.evidence.uploadedById)
@@ -79,7 +84,7 @@ export async function myCsfWorkspace(c:AuthorizedContext,kind:HitrustTier,id='',
    return {id:f.id,filename:f.filename,taskId:f.obligation.id,task:f.obligation.title,test:test?.enabled?test.title:'',procedure:test?.enabled?test.testProcedure:''};
   });
   const fileQuery=evidenceQuery.toLowerCase();
-  return {...base,selected:{...summary(a),total:all.length,matches:filtered.length,page:current,pages,rows:shown,reuse,mappings:projected.filter(m=>shown.some(r=>r.buid===m.buid)),staleCount:projected.filter(m=>m.stale).length,mapped:projected.filter(m=>!m.stale).length,
+  return {...base,selected:{...summary(a),total:all.length,coverage,matches:filtered.length,page:current,pages,rows:shown,reuse,mappings:projected.filter(m=>shown.some(r=>r.buid===m.buid)),staleCount:projected.filter(m=>m.stale).length,mapped:projected.filter(m=>!m.stale).length,
    suggestions:suggestReviewedEvidence(shown,reviewed),
    exportable:canEdit?projected.filter(m=>m.approved&&!m.stale&&!m.exported).map(m=>({id:m.id,version:m.version,filename:m.filename,buid:m.buid})):[],
    evidence:reviewed.filter(f=>[f.filename,f.task,f.test].some(text=>text.toLowerCase().includes(fileQuery))).map(f=>({id:f.id,name:f.filename,task:f.task}))}};

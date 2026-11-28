@@ -69,3 +69,20 @@ test('UK samples bind results to the publisher and window and export the verifie
  await assert.rejects(ukMarketSample('finance','2026-11-28',fetcher([row,row])));
  await assert.rejects(ukMarketSample('finance','2026-11-28',fetcher([],4)));
 });
+
+import {compareMarketReceipts} from '../lib/horizon/market-changes';
+
+test('compares scoped dated samples and rejects damaged, newer, ambiguous or differently selected readings',async()=>{
+ const doc=(id:string)=>({id,title:'Document '+id,url:'https://example.org/'+id,date:'2026-11-26',detail:'Notice'});
+ const prior={format:'regpilot-market-source-v1',market:'UK',sector:'digital',checkedAt:'2026-11-26T08:00:00Z',
+  start:'2026-10-28',end:'2026-11-26',source:'https://www.gov.uk/',selection:'GOV.UK publications',total:8,more:true,records:['a','b','c'].map(doc)};
+ const pack=(sample:typeof prior)=>JSON.stringify({sample,sha256:createHash('sha256').update(JSON.stringify(sample)).digest('hex')});
+ const current={...prior,market:'UK' as const,checkedAt:'2026-11-27T08:00:00Z',records:[doc('d'),{...doc('b'),date:'2026-11-27'},doc('c')]};
+ const delta=await compareMarketReceipts(pack(prior),current);
+ assert.deepEqual(delta.added.map(r=>r.id),['d']);assert.deepEqual(delta.left.map(r=>r.id),['a']);
+ assert.deepEqual(delta.changed.map(r=>[r.row.id,r.fields]),[['b',['date']]]);assert.equal(delta.unchanged,1);
+ assert.equal((await compareMarketReceipts(pack({...prior,records:[]}),current)).added.length,3);
+ await assert.rejects(()=>compareMarketReceipts(pack(prior).replace('Document a','Altered'),current),/digest/);
+ for(const change of [{market:'EU'},{sector:'manufacturing'},{checkedAt:'2026-11-28T08:00:00Z'},{records:[doc('a'),doc('a')]}])
+  await assert.rejects(()=>compareMarketReceipts(pack({...prior,...change}),current));
+});

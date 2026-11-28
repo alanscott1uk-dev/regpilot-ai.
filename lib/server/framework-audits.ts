@@ -133,9 +133,23 @@ export async function frameworkWorkspace(c:AuthorizedContext,framework:string,qu
     if(exportAll&&!active)throw new IntelligenceError('Start the audit before exporting its evidence.',409);
     const view=frameworkPage(p,query,page),source=active?await findEnabled(tx,c,p):null;
     const items=exportAll?controlIds(p).map(id=>getAuditControl(p,id)!):view.rows;
-    const decisions=source?await scopeDecisions(tx,c,p):new Map();
-    const rows=source?await withEvidence(tx,c,p,source,items,decisions,canEdit):[];
-    return {...base,selected:{profile:p,active:!!source,scope:source?.scope??'',assessed:decisions.size,page:view.page,pages:view.pages,total:view.total,rows}};
+    const decisions=source?await scopeDecisions(tx,c,p):new Map<string,Assessment & {by:string;at:string}>();
+    const applicable=[...decisions.values()].filter(d=>d.decision==='APPLIES');
+    const needed=new Map(items.map(item=>[item.id,item]));
+    for(const d of applicable){
+      if(!needed.has(d.controlId))needed.set(d.controlId,getAuditControl(p,d.controlId)!);
+    }
+    const evaluated=source?await withEvidence(tx,c,p,source,[...needed.values()],decisions,canEdit):[];
+    const visible=new Set(items.map(item=>item.id));
+    const rows=evaluated.filter(r=>visible.has(r.control.id));
+    const evidenced=evaluated.filter(r=>r.reviewedEvidence>0).length;
+    const outstanding=evaluated.filter(r=>r.decision==='APPLIES' && !r.reviewedEvidence)
+      .sort((a,b)=>a.control.id.localeCompare(b.control.id)).slice(0,5)
+      .map(r=>({id:r.control.id,name:r.control.name}));
+    const coverage={applicable:applicable.length,evidenced,missingEvidence:applicable.length-evidenced,
+      excluded:[...decisions.values()].filter(d=>d.decision==='EXCLUDED').length,
+      reviewNeeded:[...decisions.values()].filter(d=>d.decision==='REVIEW_NEEDED').length,unassessed:p.count-decisions.size};
+    return {...base,selected:{profile:p,active:!!source,scope:source?.scope??'',assessed:decisions.size,coverage,outstanding,page:view.page,pages:view.pages,total:view.total,rows}};
   });
 }
 export function frameworkCsv(result:Awaited<ReturnType<typeof frameworkWorkspace>>){

@@ -1,4 +1,4 @@
-import {scheduledEvidence,missingMonitoringEvidence,sameKnownChecks} from '../lib/monitoring-criteria';
+import {hostedReadRecovery,scheduledCheckChanges,scheduledEvidence,missingMonitoringEvidence,sameKnownChecks} from '../lib/monitoring-criteria';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {portalTable} from '../lib/portal-table';
@@ -181,4 +181,23 @@ test('software validation locates a current artifact only for the exact release,
  const good=await check();assert.equal(good.state,'AVAILABLE');assert.ok(good.state==='AVAILABLE'&&good.downloadUrl.endsWith('/110/artifacts/112'));
  assert.equal((await check({...run,head_repository:{full_name:'other/repo'}})).state,'MISSING');assert.equal((await check({...run,conclusion:'failure'})).state,'FAILED');
  for(const item of [{...artifact,expired:true},{...artifact,name:artifact.name.slice(0,-1)+'1'},{...artifact,digest:''},{...artifact,workflow_run:{id:111,head_sha:revision}}])assert.equal((await check(run,item)).state,'UNAVAILABLE');
+});
+
+test('reports scheduled control regressions and recoveries only between comparable known observations',()=>{
+ const row=(minute:number,status:string,version=1,mode='SCHEDULED')=>({id:minute+'-'+mode,at:new Date(minute*60000).toISOString(),mode,version,checks:[{id:'control',status}]});
+ const rows=[row(1,'PASS'),row(2,'FAIL'),row(3,'PASS'),row(4,'UNKNOWN'),row(5,'FAIL'),row(6,'PASS',2),row(7,'PASS',1,'MANUAL')];
+ assert.deepEqual(scheduledCheckChanges(rows.reverse(),1).map(c=>[c.previousReceipt,c.receipt,c.after]),[
+  ['2-SCHEDULED','3-SCHEDULED','PASS'],['1-SCHEDULED','2-SCHEDULED','FAIL']]);
+ assert.deepEqual(scheduledCheckChanges([row(1,'PASS'),row(2,'FAIL'),{...row(2,'PASS'),id:'other'},row(3,'PASS')],1),[]);
+});
+
+test('hosted read recovery traces the first retained receipt and distinguishes partial results from full control recovery',()=>{
+ const row=(at:number,version:number)=>({id:String(at),at:new Date(at).toISOString(),version,mode:'RETRY',checks:[{id:'grant-limited',status:'UNKNOWN'}]});
+ const failure={id:'rejection',at:new Date(3).toISOString(),version:1,code:'CREDENTIAL_REJECTED'};
+ const rotation={before:1,after:2,at:new Date(5)};
+ const reads=[row(10,2),row(6,2),row(2,1)];
+ const [recovery]=hostedReadRecovery(reads,[failure],[rotation],2);
+ assert.equal(recovery.before,'2');assert.equal(recovery.after,'6');assert.equal(recovery.unknown,1);
+ assert.equal(hostedReadRecovery([row(4,1),...reads],[failure],[rotation],2).length,0);
+ assert.equal(hostedReadRecovery(reads,[{...failure,code:'TIMEOUT'}],[rotation],2).length,0);
 });

@@ -2,7 +2,7 @@ import {completeLoggerWindow} from '../temperature-window';
 import type {Prisma} from '@prisma/client';
 import {isTemperatureLogger} from '../connectors/record-catalogue';
 import {monitoringProduct,completedManagedSync,publicMonitoringProducts,advancesUpstream} from '../connectors/monitoring-product';
-import {missingMonitoringEvidence} from '../monitoring-criteria';
+import {missingMonitoringEvidence,hostedReadRecovery} from '../monitoring-criteria';
 import {monitoringCalendar} from './monitoring-calendar';
 import {monitoringDepth} from './monitoring-depth';
 import {maxWorkspaceConnectorTargets} from '../connectors/capacity';
@@ -108,7 +108,8 @@ export async function customerSourceProof(ctx:AuthorizedContext,id:string,includ
   const gaps=missingMonitoringEvidence({productKey,category:recorded,current,repeat,rotated,cadence:depth.cadence,recovered:depth.recoveries.length>0,inference:isModel?!!inference:null});
   const qualifies=gaps.length===0;
   const calendar=includeCalendar?await monitoringCalendar(tx,ctx.organizationId,id,row.provider,scopeHash,now):null;
-  return {depth,calendar,productKey,gaps,qualifies,connectorId:id,provider:row.provider,version:row.version,category:recorded,current,repeat,rotated,inference:isModel?!!inference:null,customerVerified:(!managed||!!productKey)&&recorded==='CUSTOMER'&&current&&repeat&&rotated&&(!isModel||!!inference),sourceReceiptId:current?latest!.run.id:null,inferenceReceiptId:inference?.id??null,intervalHours:row.intervalHours,historyTruncated:captures.length>100||changes.length>50,checkedAt:new Date(now).toISOString()};
+  const hostedRecoveries=row.provider==='PIPEDREAM_READ'?hostedReadRecovery(depth.reads,depth.failures,rotations,row.version):[];
+  return {depth,hostedRecoveries,calendar,productKey,gaps,qualifies,connectorId:id,provider:row.provider,version:row.version,category:recorded,current,repeat,rotated,inference:isModel?!!inference:null,customerVerified:(!managed||!!productKey)&&recorded==='CUSTOMER'&&current&&repeat&&rotated&&(!isModel||!!inference),sourceReceiptId:current?latest!.run.id:null,inferenceReceiptId:inference?.id??null,intervalHours:row.intervalHours,historyTruncated:captures.length>100||changes.length>50,checkedAt:new Date(now).toISOString()};
  });
 }
 

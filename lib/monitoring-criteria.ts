@@ -28,6 +28,52 @@ export function scheduledEvidence(reads:Read[], version:number, intervalHours:nu
  return {scheduledReads:complete.length,latestScheduledAt:latest?.at??null,cadenceReceipts:pair,cadence:pair!==null};
 }
 
+export function hostedReadRecovery(reads:Read[],failures:{id:string;at:string;version:number;code:string}[],
+ rotations:{before:number;after:number;at:Date}[],version:number){
+ const ordered=[...reads].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+ return rotations.filter(rotation=>rotation.after===version).flatMap(rotation=>{
+  const rotatedAt=rotation.at.getTime();
+  const incident=failures.filter(f=>f.version===rotation.before && f.code==='CREDENTIAL_REJECTED' && Date.parse(f.at)<=rotatedAt)
+   .sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
+  if(!incident)return [];
+  const rejectedAt=Date.parse(incident.at);
+  const before=ordered.filter(r=>r.version===rotation.before && Date.parse(r.at)<rejectedAt).at(-1);
+  const resumed=ordered.find(r=>r.version===rotation.after && Date.parse(r.at)>rotatedAt);
+  if(!before||!resumed)return [];
+  // A successful read on the old grant after rejection already ended this incident.
+  if(ordered.some(r=>r.version===rotation.before && Date.parse(r.at)>=rejectedAt && Date.parse(r.at)<=rotatedAt))return [];
+  return [{before:before.id,failure:incident.id,rejectedAt:incident.at,replacedAt:rotation.at.toISOString(),
+   after:resumed.id,resumedAt:resumed.at,mode:resumed.mode,unknown:resumed.checks.filter(c=>c.status==='UNKNOWN').length}];
+ });
+}
+
+/** Compare adjacent scheduled observations from the same configuration within the retained history. */
+export function scheduledCheckChanges(reads:Read[], version:number) {
+ const ordered=[...new Map(reads.filter(r=>r.version===version && r.mode==='SCHEDULED').map(r=>[r.id,r])).values()]
+  .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+ const times=new Set<number>(), ambiguous=new Set<number>();
+ for(const read of ordered){
+  const time=Date.parse(read.at);
+  if(times.has(time))ambiguous.add(time);
+  times.add(time);
+ }
+ const changes:{check:string;before:string;after:string;previousAt:string;at:string;previousReceipt:string;receipt:string}[]=[];
+ for(let i=1;i<ordered.length;i++){
+  const previous=ordered[i-1],current=ordered[i];
+  if(ambiguous.has(Date.parse(previous.at)) || ambiguous.has(Date.parse(current.at)))continue;
+  const earlier=new Map(previous.checks.map(c=>[c.id,c.status]));
+  const ids=new Set(current.checks.map(c=>c.id));
+  if(earlier.size!==previous.checks.length || ids.size!==current.checks.length)continue;
+  for(const check of current.checks){
+   const before=earlier.get(check.id);
+   if((before==='PASS' && check.status==='FAIL') || (before==='FAIL' && check.status==='PASS')){
+    changes.push({check:check.id,before,after:check.status,previousAt:previous.at,at:current.at,previousReceipt:previous.id,receipt:current.id});
+   }
+  }
+ }
+ return changes.reverse();
+}
+
 export const monitoringGaps={
  product:'Identify a distinct monitored product',
  ownership:'Have a second administrator confirm customer ownership',

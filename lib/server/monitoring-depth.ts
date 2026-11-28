@@ -1,5 +1,5 @@
 import {failureStage} from '../connectors/collection-step';
-import {sameKnownChecks,scheduledEvidence} from '../monitoring-criteria';
+import {sameKnownChecks,scheduledEvidence,scheduledCheckChanges} from '../monitoring-criteria';
 import {z} from 'zod';
 import type {Prisma} from '@prisma/client';
 import {verifiedObservation} from './connector-observation';
@@ -31,5 +31,5 @@ export async function monitoringDepth(tx:Prisma.TransactionClient,org:string,id:
   const after=reads.find(r=>r.version===change.after&&Date.parse(r.at)>=change.at.getTime()&&!!before&&sameKnownChecks(before.checks,r.checks));
   return before&&after?[{before:before.id,failure:incident.id,replacedAt:change.at.toISOString(),after:after.id}]:[];
  });
- return {reads,failures,...schedule,recoveries,limited:success.length>100||failed.length>100||captures.length>100};
+ return {reads,failures,checkChanges:scheduledCheckChanges(reads,version),...schedule,recoveries,limited:success.length>100||failed.length>100||captures.length>100};
 }

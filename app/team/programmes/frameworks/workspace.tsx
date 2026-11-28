@@ -80,6 +80,10 @@ export default function FrameworkWorkspace({framework}:{framework:string}){
         <p>Frameworks with the same recorded scope can share evidence tasks for the same published control.</p><button disabled={busy}>Start framework audit</button>
       </form>:<p>A workspace administrator can start this audit.</p>):<>
         <p>Scope · {selected.scope}</p><p>{selected.assessed} of {selected.profile.count} {selected.profile.source==='preparation'?'workpapers':'controls'} have a recorded scope decision.</p>
+        <p>{selected.coverage.evidenced} of {selected.coverage.applicable} applicable controls have independently reviewed evidence. {selected.coverage.missingEvidence} still need evidence.</p>
+        <p>{selected.coverage.reviewNeeded} awaiting a scope decision · {selected.coverage.excluded} excluded · {selected.coverage.unassessed} unassessed across the full audit.</p>
+        {selected.outstanding.length>0&&<details><summary>Open a control that needs evidence</summary><ul>{selected.outstanding.map(control=>
+          <li key={control.id}><button type="button" disabled={busy} onClick={()=>{setSearch(control.id);setQ(control.id);setPage(1);}}>{control.id} · {control.name}</button></li>)}</ul></details>}
         {data.canEdit&&<button onClick={()=>void exportAudit()}>Export full audit CSV</button>}</>}
     </section>
     {selected.active&&<section className={css.panel}><form onSubmit={e=>{e.preventDefault();setQ(search.trim());setPage(1);}}>

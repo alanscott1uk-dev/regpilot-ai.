@@ -404,6 +404,16 @@ for(const scenario of ['UBIBOT','TANDD_WEBSTORAGE','UBIBOT_HISTORY'] as const)te
     const cli=['public/site-validation/verify.py',zip,'--site',bundle.site.protocol.site,'--release',bundle.site.protocol.release,'--digest',digest,'--serial',base.record,'--stock'];
     const checked=JSON.parse(execFileSync('python3',[...cli,'TEST-001'],{encoding:'utf8'}));assert.equal(checked.case,q.id);
     assert.equal(checked.temperatureEvidence.state,'VERIFIED');
+    assert.equal(checked.executedTests.length,bundle.site.protocol.criteria.length);
+    for(const step of checked.executedTests){
+     assert.equal(step.outcome,'PASS');
+     assert.equal(step.sha256,bundle.sources.find((r:{id:string})=>r.id===step.evidenceId).sha256);
+    }
+    const expectedScope=['--expected-configuration',bundle.site.protocol.configuration,'--expected-intended-use',bundle.site.protocol.intendedUse];
+    assert.equal(JSON.parse(execFileSync('python3',[...cli,'TEST-001',...expectedScope],{encoding:'utf8'})).supplierValidationDigest,bundle.supplier.digest);
+    for(const flag of ['--expected-configuration','--expected-intended-use'])assert.throws(()=>execFileSync('python3',[...cli,'TEST-001',flag,'another scope'],{stdio:'pipe'}));
+    const points=bundle.site.decisions[0].excursion.history.points as {at:string;status:string}[];
+    assert.equal(checked.temperatureEvidence.pointObservations.outOfLimitSampleTimes,new Set(points.filter(p=>p.status==='FAIL').map(p=>p.at)).size);
     assert.equal(checked.temperatureEvidence.readings,bundle.site.decisions[0].excursion.history.points.length);
     assert.equal(checked.temperatureEvidence.hourlyRanges,bundle.site.decisions[0].excursion.history.hourlyTemperature?.hours.length??0);
     // Recompute the outer digest to exercise the independent CSV-to-receipt comparison itself.

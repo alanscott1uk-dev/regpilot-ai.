@@ -211,6 +211,9 @@ test('framework audits share reviewed evidence only for the same control, tenant
   await assert.rejects(()=>changeFrameworkAudit(owner,{...apply,framework:pv.id,digest:pv.digest}),(e:any)=>e.status===400);
   const attached=await db.evidence.create({data:{organizationId:owner.organizationId,obligationId:taskId,filename:'reviewed.pdf',storageKey:'audit/'+randomUUID(),contentType:'application/pdf',sizeBytes:50,sha256:'a'.repeat(64),uploadedById:editor.userId,reviewerId:reviewer.userId,reviewStatus:'APPROVED',scanStatus:'CLEAN',reviewedAt:new Date()}});
   assert.equal((await inspect(owner,iso)).reviewedEvidence,1);
+  const filtered=(await frameworkWorkspace(viewer,iso.id,'no-matching-publication-0000')).selected!;
+  assert.equal(filtered.rows.length,0);
+  assert.deepEqual(filtered.coverage,{applicable:1,evidenced:1,missingEvidence:0,excluded:0,reviewNeeded:0,unassessed:iso.count-1});
   assert.equal((await inspect(viewer,iso)).evidence.length,0);
   await assert.rejects(()=>frameworkWorkspace(viewer,iso.id,'',1,true),(e:any)=>e.status===403);
   const csv=frameworkCsv(await frameworkWorkspace(owner,iso.id,'',1,true));
@@ -283,7 +286,12 @@ test('MyCSF scopes e1, i1 and r2, verifies reviewed evidence bytes, reconciles a
   incorrectBytes=true;await assert.rejects(()=>invoke(owner,send),(e:any)=>e.status===409);assert.equal(links,0);incorrectBytes=false;
   const sent=await invoke(owner,send);assert.equal(sent.document,801);assert.equal(uploads,1);assert.equal(links,1);assert.equal((await invoke(owner,send)).reused,true);assert.equal(links,1);
   const view=await myCsfWorkspace(owner,'e1',a.id);assert.equal(view.selected!.mappings[0].exported,true);assert.equal(view.selected!.mapped,1);assert.equal(view.selected!.exportable.length,0);
+  assert.deepEqual(view.selected!.coverage,{mapped:1,approved:1,linked:1,unmapped:1});
+  const extraFile=await db.evidence.create({data:{organizationId:owner.organizationId,obligationId:task.id,filename:'second-reviewed.pdf',contentType:'application/pdf',sizeBytes:bytes.length,storageKey:'fixture/'+randomUUID(),sha256:digest(bytes),scanStatus:'CLEAN',reviewStatus:'APPROVED',uploadedById:editor.userId,reviewerId:reviewer.userId,reviewedAt:new Date()}});
+  await invoke(owner,{...proposal,evidence:extraFile.id,buid:'FAKE-SECOND'});
   const second=await invoke(owner,{...proposal,buid:'FAKE-SECOND'});
+  const counted=(await myCsfWorkspace(owner,'e1',a.id,'no matching page')).selected!;
+  assert.equal(counted.mapped,3);assert.deepEqual(counted.coverage,{mapped:2,approved:1,linked:1,unmapped:0});
   const approvedSecond=await invoke(reviewer,{op:'approve',...conn,mapping:second.id,mappingVersion:second.version});
   assert.equal((await invoke(owner,{...send,mapping:second.id,mappingVersion:approvedSecond.version})).document,801);
   assert.equal(uploads,1);assert.deepEqual(linkedBuids,['FAKE-ROW','FAKE-SECOND']);
