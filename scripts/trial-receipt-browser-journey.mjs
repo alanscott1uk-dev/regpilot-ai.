@@ -56,6 +56,15 @@ export async function trialReceiptJourney(browser,base,viewport,name){
   await page.getByText('Receipt identity').click();
   await page.getByText(receipt.id,{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Start timer'}).count(),0);
+  await page.goto(base+'/team/trials?'+new URLSearchParams({organizationId:org,screen:'competitors'}));
+  await page.getByText(/0 of 79 comparators/).waitFor();
+  await page.getByLabel('Find a comparator').fill('Citation Atlas');
+  await page.getByText('Citation Atlas · 0/3 criteria evidenced').click();
+  await page.getByRole('link',{name:'Start this comparison'}).last().click();
+  await page.getByRole('combobox',{name:'Planned comparison'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('input[name=steps][value=help]')?.checked);
+  assert.equal(await page.getByLabel('Planned comparison').inputValue(),'S136');
+  assert.deepEqual(await page.locator('input[name=steps]:checked').evaluateAll(items=>items.map(item=>item.value)),['help']);
   return {scenario:'trial-receipt-'+name,passed:true};
  }finally{await context.close();}
 }

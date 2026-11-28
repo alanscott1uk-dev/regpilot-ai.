@@ -114,7 +114,9 @@ async function main() {
           disabled: false,
           archived: true,
           delete_branch_on_merge: true,
+          web_commit_signoff_required: true,
           security_and_analysis: {
+            dependabot_security_updates: { status: 'enabled' },
             secret_scanning: { status: 'enabled' },
             secret_scanning_push_protection: { status: 'enabled' },
           },

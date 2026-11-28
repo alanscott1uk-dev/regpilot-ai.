@@ -31,20 +31,34 @@ test('paired process comparisons stop the server timer, bind the timing evidence
  try{
   const release='a'.repeat(40),file=await f.file(),baseline=await f.file();
   const plan={action:'START',requestKey:randomUUID(),track:'business',steps:['help'],release,
-   environment:'PARTNER_SANDBOX',ukExternal:true,intendedUse:'Compare unaided recovery from a failed connection.'};
+   environment:'PARTNER_SANDBOX',ukExternal:false,externalMarket:'EU',plannedComparator:'S136',intendedUse:'Compare unaided recovery from a failed connection.'};
+  await assert.rejects(()=>recordTrial(f.ed,{...plan,environment:'FIXTURE'}),rejects(400));
+  await assert.rejects(()=>recordTrial(f.ed,{...plan,ukExternal:true}),rejects(400));
   const {id}=await recordTrial(f.ed,plan);
+  const {comparatorCoverage}=await import('../lib/comparator-coverage');
+  const before=comparatorCoverage((await trialWorkspace(f.o,{release})).trials,release);
+  assert.equal(before.length,79);
+  assert.equal(before.find(r=>r.product.id==='S136')!.rows.find(r=>r.step.id==='help')!.attempts,1);
+  assert.ok(before.every(r=>r.covered===0));
   const finish={action:'FINISH',id,results:[{step:'help',outcome:'PASS',notes:'Recovered using the approved support guide.',evidenceId:file.id,unsupported:0,edits:1,assisted:false}],
-   comparison:{productId:'S001',method:'Vanta pilot support configuration',elapsedSeconds:210,edits:3,evidenceId:baseline.id,sameTasks:true}};
+   comparison:{productId:'S136',method:'Citation Atlas trial configuration',elapsedSeconds:210,edits:3,evidenceId:baseline.id,sameTasks:true}};
   await assert.rejects(()=>recordTrial(f.ed,{...finish,comparison:{...finish.comparison,productId:'no-such-product'}},f.store));
   await assert.rejects(()=>recordTrial(f.ed,finish,f.store),rejects(409));
   await assert.rejects(()=>recordTrial(f.ad,{action:'STOP',id}),rejects(403));
   await Promise.all([recordTrial(f.ed,{action:'STOP',id}),recordTrial(f.ed,{action:'STOP',id})]);
   assert.equal(await db.auditEvent.count({where:{organizationId:f.a.id,entityId:id,action:'trial.stop'}}),1);
+  await assert.rejects(()=>recordTrial(f.ed,{...finish,comparison:{...finish.comparison,productId:'S001'}},f.store),rejects(409));
   await recordTrial(f.ed,finish,f.store);
   await recordTrial(f.ad,{action:'REVIEW',id,decision:'ACCEPT',notes:'I reviewed both records for the same tasks and scope.'},f.store);
   let record=(await trialWorkspace(f.o,{release})).trials[0];
   assert.equal(record.elapsedSeconds,Math.floor((Date.parse(record.stoppedAt!)-Date.parse(record.startedAt))/1000));
   assert.deepEqual(record.comparison,finish.comparison);assert.equal(record.accepted,true);
+  assert.equal(record.externalMarket,'EU');
+  const coverage=comparatorCoverage([record,record],release);
+  const measured=coverage.find(r=>r.product.id==='S136')!.rows.find(c=>c.step.id==='help')!;
+  assert.equal(measured.accepted,1);assert.equal(measured.needed,5);
+  assert.ok(comparatorCoverage([record],'f'.repeat(40)).every(r=>!r.runs.length));
+  assert.equal(comparatorCoverage([{...record,current:false}],release).find(r=>r.product.id==='S136')!.rows.find(c=>c.step.id==='help')!.accepted,0);
   const createdAt=new Date(Date.now()+1000);
   await db.auditEvent.createMany({data:Array.from({length:50},()=>{const requestKey=randomUUID();return {organizationId:f.a.id,actorId:f.ed.userId,entityId:requestKey,entityType:'CapabilityTrial',action:'trial.start',createdAt,details:{...plan,requestKey}};})});
   const first=await trialWorkspace(f.o,{release}),next=await trialWorkspace(f.o,{release,before:first.nextCursor!});

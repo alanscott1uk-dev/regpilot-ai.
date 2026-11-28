@@ -59,18 +59,18 @@ export async function trialWorkspace(c:AuthorizedContext,filter:{release?:string
    let current=!!result;
    if(result){try{if(plan.caseId&&hashValue(await excursionReceipts(tx,c.organizationId,plan.caseId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,result.input.results))!==hashValue(result.caseReceipts??[]))throw new IntelligenceError('Case evidence changed',409);if(result.readings?.length&&hashValue(await trialReadings(tx,c.organizationId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,plan.track,result.input.results,plan.operatorProduct))!==hashValue(result.readings))throw new IntelligenceError('Trial reading changed',409);await assertReviewedFiles(tx,c.organizationId,result.files);await requireMember(tx,{...c,userId:s.actorId});for(const r of reviews)await requireMember(tx,{...c,userId:r.actorId},ADMIN);}catch(e){if(!(e instanceof IntelligenceError))throw e;current=false;}}
    const concluded=reviews.length>=required,show=concluded||!!own||s.actorId===c.userId;
-   const accepted=concluded&&current&&reviews.every(r=>trialReview.parse(r.details).decision==='ACCEPT');
    const checkpoints=events.filter(e=>e.entityId===s.entityId&&e.action==='trial.checkpoint').map(e=>{const p=trialCheckpoint.parse(e.details);return {id:e.id,step:p.step,kind:p.kind,note:p.note,at:e.createdAt.toISOString(),elapsedSeconds:Math.max(0,Math.floor((e.createdAt.getTime()-s.createdAt.getTime())/1000))};});
    const attachment=events.find(e=>e.entityId===s.entityId&&e.action==='trial.pilot-receipt');
    const receipt=attachment&&ADMIN.includes(m.role)?trialAttachment(attachment.details,c.organizationId,s.entityId):null;
    if(plan.track===githubTrialTrack&&!receipt)current=false;
+   const accepted=concluded&&current&&reviews.every(r=>trialReview.parse(r.details).decision==='ACCEPT');
    const readings=result?.readings??[];
    const sources=trialId&&readings.length&&ADMIN.includes(m.role)?await tx.connectorRun.findMany({where:{organizationId:c.organizationId,id:{in:readings.map(r=>r.id)}}}):[];
    const readingDetails=sources.flatMap(row=>{
     const obs=verifiedObservation(row);
     return !obs||!readings.some(r=>r.id===row.id&&r.hash===row.resultHash)?[]:[{id:row.id,checks:obs.checks.map(({label,status})=>({label,status}))}];
    });
-   trials.push({operatorProduct:plan.operatorProduct,receipt,readings,readingDetails,caseId:plan.caseId,caseReceipts:result?.caseReceipts??[],siteProtocol:plan.siteProtocol,firstTime:plan.firstTime===true,checkpoints,id:s.entityId,stoppedAt,track:plan.track,release:plan.release,environment:plan.environment,intendedUse:plan.intendedUse,ukExternal:plan.ukExternal,steps:plan.steps,participantId:s.actorId,startedAt:s.createdAt.toISOString(),elapsedSeconds:result?.elapsedSeconds??null,results:result?.input.results??[],comparison:result?.input.comparison??null,current,reviewCount:reviews.length,required,accepted,reviewDecisions:show?reviews.map(r=>trialReview.parse(r.details).decision):[],canReview:ADMIN.includes(m.role)&&!!result&&current&&s.actorId!==c.userId&&!own&&!concluded,canFinish:!result&&s.actorId===c.userId});
+   trials.push({plannedComparator:plan.plannedComparator,externalMarket:plan.ukExternal?'UK' as const:plan.externalMarket,operatorProduct:plan.operatorProduct,receipt,readings,readingDetails,caseId:plan.caseId,caseReceipts:result?.caseReceipts??[],siteProtocol:plan.siteProtocol,firstTime:plan.firstTime===true,checkpoints,id:s.entityId,stoppedAt,track:plan.track,release:plan.release,environment:plan.environment,intendedUse:plan.intendedUse,ukExternal:plan.ukExternal,steps:plan.steps,participantId:s.actorId,startedAt:s.createdAt.toISOString(),elapsedSeconds:result?.elapsedSeconds??null,results:result?.input.results??[],comparison:result?.input.comparison??null,current,reviewCount:reviews.length,required,accepted,reviewDecisions:show?reviews.map(r=>trialReview.parse(r.details).decision):[],canReview:ADMIN.includes(m.role)&&!!result&&current&&s.actorId!==c.userId&&!own&&!concluded,canFinish:!result&&s.actorId===c.userId});
   }
   const activeControl=await tx.managedControl.findFirst({where:{organizationId:c.organizationId,enabled:true},select:{id:true}});
   return {deployedRelease:deployedTrialRelease(),organizationId:c.organizationId,hasActiveControl:!!activeControl,canManage:ADMIN.includes(m.role),trials,evidence,limited:starts.length>50,nextCursor:starts.length>50?starts[49].id:null};
@@ -81,7 +81,7 @@ export async function recordTrial(c:AuthorizedContext,raw:unknown,store?:Evidenc
  if(d.action==='START')return transaction(c,async tx=>{
   await requireMember(tx,c);
   if((d.track==='operator_pilot'||d.track==='excursion_operator')&&d.firstTime!==true)throw new IntelligenceError('The participant must confirm this is their first operator run.',400);
-  if(new Set(d.steps).size!==d.steps.length||d.steps.some(step=>!trialTracks[d.track].steps.some(s=>s.id===step))||d.environment==='FIXTURE'&&d.ukExternal)throw new IntelligenceError('Choose distinct tasks in this track and the actual environment',400);
+  if(new Set(d.steps).size!==d.steps.length||d.steps.some(step=>!trialTracks[d.track].steps.some(s=>s.id===step))||d.ukExternal&&!!d.externalMarket||d.environment==='FIXTURE'&&(d.ukExternal||!!d.externalMarket))throw new IntelligenceError('Choose distinct tasks in this track and the actual environment',400);
   const prior=await tx.auditEvent.findFirst({where:{organizationId:c.organizationId,entityType,entityId:d.requestKey,action:'trial.start'}});
   if(prior){if(prior.actorId!==c.userId||hashValue(prior.details)!==hashValue(d))throw new IntelligenceError('This trial key is already in use',409);return {id:prior.entityId};}
   if(d.operatorProduct){
@@ -154,6 +154,7 @@ export async function recordTrial(c:AuthorizedContext,raw:unknown,store?:Evidenc
    const readings=await trialReadings(tx,c.organizationId,c.userId,t.start.createdAt,t.stop?.createdAt??now(),t.plan.track,d.results,t.plan.operatorProduct);
    const caseReceipts=await excursionReceipts(tx,c.organizationId,t.plan.caseId,c.userId,t.start.createdAt,t.stop?.createdAt??now(),d.results);
    if(t.plan.steps.length!==d.results.length||t.plan.steps.some(k=>d.results.filter(r=>r.step===k).length!==1)||d.results.some(r=>r.outcome==='PASS'&&!r.evidenceId&&!readings.some(x=>x.step===r.step)&&!caseReceipts.some(x=>x.step===r.step)&&!(receipt&&r.step==='inspect-receipt')))throw new IntelligenceError('Record every selected task and attach reviewed evidence to each passing result',400);
+   if(d.comparison&&t.plan.plannedComparator&&d.comparison.productId!==t.plan.plannedComparator)throw new IntelligenceError('The comparison must use the product named when the trial started.',409);
    if(d.comparison&&!t.stop)throw new IntelligenceError('Stop the task timer before recording a comparison',409);
    const ids=[...new Set([...d.results.flatMap(r=>r.evidenceId?[r.evidenceId]:[]),...(d.comparison?[d.comparison.evidenceId]:[])])];return {t,readings,caseReceipts,files:await reviewedFiles(tx,c.organizationId,ids),exists:false};
   }

@@ -28,3 +28,15 @@ test("out-of-order severities, invalid rates and unsafe amounts are rejected",()
     assert.equal(casesSchema.safeParse({before:{...fixed,...values},after:null}).success,false);
   }
 });
+
+import {groupSeverityCases} from '../lib/group-risk-sensitivity';
+test('group severity cases use each reviewed frequency and preserve missing costs and coverage',()=>{
+ const before={eventsPerYear:2,low:5,likely:10,high:30};
+ const after={eventsPerYear:1,low:2,likely:5,high:15};
+ const row={covered:true,annualTreatmentCostGbp:3,riskLines:[{inputs:{before,after}}]};
+ assert.deepEqual(groupSeverityCases([row,row],true),[
+  {severity:'low',baseline:20,afterTreatmentAndCost:10},{severity:'likely',baseline:40,afterTreatmentAndCost:16},{severity:'high',baseline:120,afterTreatmentAndCost:36}]);
+ assert.equal(groupSeverityCases([row],false),null);
+ assert.equal(groupSeverityCases([{...row,riskLines:[{inputs:null}]}],true),null);
+ assert.ok(groupSeverityCases([{...row,annualTreatmentCostGbp:null}],true)!.every(r=>r.afterTreatmentAndCost===null));
+});

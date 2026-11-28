@@ -11,7 +11,7 @@ export async function myCsfEvidenceJourney(page,base,organizationId){
   const request=route.request();
   if(request.method()==='GET'){
    const search=new URL(request.url()).searchParams;assert.equal(search.get('organizationId'),organizationId);
-   const selected=search.has('connection')?{...connection,total:1,mapped:2,staleCount:0,page:1,pages:1,
+   const selected=search.has('connection')?{...connection,total:2,mapped:2,coverage:{mapped:2,approved:2,linked:linked.size,unmapped:0},staleCount:0,page:1,pages:1,
     rows:[{buid:'FAKE-0',hash:'one',reference:'Fictional reference',text:'Fictional requirement.'}],mappings:[],reuse:[],
     evidence:[{id:'file',name:'First.pdf',task:'Privileged access sample'}],
     suggestions:[{buid:'FAKE-0',id:'file',filename:'First.pdf',task:'Privileged access sample',taskId:'fictional-task',test:'Access grants test',matched:['privileged','grants'],exact:false}],

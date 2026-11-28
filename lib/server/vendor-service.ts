@@ -33,15 +33,15 @@ function content(r:VendorReview){
  return {files:reviewedFilesSchema.parse(r.evidenceManifest),assessment:assessmentSchema.parse(r.assessment),signal:r.signalSnapshot?vendorSignalSchema.parse(r.signalSnapshot):null};
 }
 const expired=(date:Date)=>date.toISOString().slice(0,10)<new Date().toISOString().slice(0,10);
-async function reviewState(tx:Prisma.TransactionClient,ctx:AuthorizedContext,v:Vendor,r?:VendorReview|null){
+async function reviewState(tx:Prisma.TransactionClient,ctx:AuthorizedContext,v:Vendor,r?:VendorReview|null,loadedSignal?:Awaited<ReturnType<typeof vendorSignal>>){
  if(!v.active)return "ARCHIVED";
  if(!r)return "NOT_REVIEWED";
  const parsed=content(r);
  if(r.vendorVersion!==v.version||hashValue(r.vendorSnapshot)!==hashValue(snapshot(v)))return "STALE";
  if(expired(r.validUntil))return "EXPIRED";
- if(v.signalConnectorId){const current=await vendorSignal(tx,ctx.organizationId,v.signalConnectorId);if(!current.current||!current.snapshot||!parsed.signal||!sameVendorSignal(current.snapshot,parsed.signal))return "STALE";}
+ if(v.signalConnectorId){const current=loadedSignal??await vendorSignal(tx,ctx.organizationId,v.signalConnectorId);if(!current.current||!current.snapshot||!parsed.signal||!sameVendorSignal(current.snapshot,parsed.signal))return "STALE";}
  if(v.licenceScope&&r.recommendation==="APPROVE"){
-  const signal=v.signalConnectorId?await vendorSignal(tx,ctx.organizationId,v.signalConnectorId):null;
+  const signal=v.signalConnectorId?(loadedSignal??await vendorSignal(tx,ctx.organizationId,v.signalConnectorId)):null;
   if((await licenceFinding(tx,v,signal))?.reasons.length)return "STALE";
  }
  if(r.status==="DRAFT"){
@@ -76,7 +76,23 @@ export async function vendorWorkspace(ctx:AuthorizedContext){return transaction(
   tx.evidence.findMany({where:{...org(ctx),scanStatus:"CLEAN",reviewStatus:"APPROVED"},select:{id:true,filename:true},orderBy:{createdAt:"desc"},take:200}),
   tx.evidenceConnector.findMany({where:{...org(ctx),provider:{in:registerProviders}},select:{id:true,version:true,provider:true,repository:true,branch:true,enabled:true},take:20})
  ]);
- const vendors=await Promise.all(rows.map(async v=>({id:v.id,name:v.name,service:v.service,active:v.active,version:v.version,criticality:v.criticality,owner:v.owner,nextReviewAt:v.nextReviewAt,recommendation:v.reviews[0]?.recommendation||null,reviewState:await reviewState(tx,ctx,v,v.reviews[0])})));
+ const links=[...new Set(rows.flatMap(v=>v.active&&v.signalConnectorId?[v.signalConnectorId]:[]))];
+ const observations=new Map(await Promise.all(links.map(async id=>{
+  try{return [id,await vendorSignal(tx,ctx.organizationId,id)] as const;}
+  catch(error){
+   if(!(error instanceof IntelligenceError || error instanceof z.ZodError))throw error;
+   return [id,{current:false,snapshot:null,companyNumber:'',reason:'The linked register evidence could not be verified.'}] as const;
+  }
+ })));
+ const vendors=await Promise.all(rows.map(async v=>{
+  const signal=v.signalConnectorId?observations.get(v.signalConnectorId):undefined;
+  const checks=signal?.snapshot?.observation.checks??[];
+  const registerState=!v.signalConnectorId?'Unlinked':!signal?.current?'Unavailable or stale':
+   checks.some(c=>c.status==='FAIL')?'Failed check':checks.some(c=>c.status==='UNKNOWN')?'Partial reading':'Current reading';
+  return {id:v.id,name:v.name,service:v.service,active:v.active,version:v.version,criticality:v.criticality,owner:v.owner,nextReviewAt:v.nextReviewAt,
+   registerState,registerReadAt:signal?.snapshot?.capturedAt??null,registerReason:signal?.reason??null,
+   recommendation:v.reviews[0]?.recommendation||null,reviewState:await reviewState(tx,ctx,v,v.reviews[0],signal)};
+ }));
  return {vendors:vendors.map(v=>({...v,attention:vendorAttention(v)})),members,evidence,signalConnections};
 });}
 export async function createVendor(ctx:AuthorizedContext,input:unknown){

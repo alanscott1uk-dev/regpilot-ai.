@@ -4,7 +4,7 @@ import {db} from "../lib/server/db";
 import {assuranceFixture,rejects,future} from "./helpers/assurance-fixture";
 import {saveConnector,claimConnector,executeConnector,disconnectConnector,exportConnectorRun,verifyConnectorNow,requestConnectorRun} from "../lib/server/connector-service";
 import {operationsWorkspace} from "../lib/server/operations-service";
-import {createVendor,changeVendor,prepareVendorReview,vendorDetail,exportVendorReview} from "../lib/server/vendor-service";
+import {vendorWorkspace,createVendor,changeVendor,prepareVendorReview,vendorDetail,exportVendorReview} from "../lib/server/vendor-service";
 import {VENDOR_CRITERIA} from "../lib/assurance-workflows";
 import {CollectionError} from "../lib/connectors/github";
 import type {Observation} from "../lib/connectors/observation";
@@ -71,6 +71,9 @@ test("connected supplier reviews freeze signals, require independent review and 
   await collect(observation());assert.equal((await vendorDetail(x.o,v.id)).reviewState,"CURRENT","unchanged renewed observation preserves reviewed signal identity");
   const race=await prepare();await assert.rejects(()=>changeVendor(x.ad,v.id,accept(race.id),{...x.store,async get(k){const bytes=await x.store.get(k);await collect(observation("FAIL"));return bytes;}}),rejects(409));
   detail=await vendorDetail(x.o,v.id);assert.equal(detail.reviewState,"STALE");assert.equal(detail.signalChanges[0].before,"PASS: active");assert.equal(detail.signalChanges[0].after,"FAIL: liquidation");assert.equal(detail.reviews.find(r=>r.id===draft.id)!.signal!.runId,firstRun,"accepted snapshot stays frozen");
+  const portfolio=await vendorWorkspace(x.o);
+  assert.equal(portfolio.vendors.find(row=>row.id===v.id)?.registerState,'Failed check');
+  assert.equal(portfolio.vendors.some(row=>row.id===foreign.id),false);
   const open=await db.obligation.findMany({where:{vendorSignalId:v.id,status:"OPEN"}});assert.equal(open.length,1);assert.equal(open[0].assigneeId,x.editor.id);
   await collect(observation("FAIL"));assert.equal(await db.obligation.count({where:{vendorSignalId:v.id,status:"OPEN"}}),1,"same signal and baseline deduplicate follow-up");
   await assert.rejects(()=>prepare(),rejects(409));
