@@ -223,7 +223,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [postgres, mysql, clickhouse, cockroachdb, mongodb, tidb, mssql]
+        engine: [postgres, mysql, clickhouse, cockroachdb, mongodb, tidb, mssql, mariadb, percona, timescaledb]
+        include:
+          - engine: mariadb
+            driver: mysql
+          - engine: percona
+            driver: mysql
+          - engine: timescaledb
+            driver: postgres
     permissions:
       contents: read
     services:
@@ -245,9 +252,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the native SQL driver named in the source plan
-        if: contains(fromJSON('["postgres","mysql","mssql","clickhouse"]'), matrix.engine)
+        if: contains(fromJSON('["postgres","mysql","mssql","clickhouse"]'), matrix.driver || matrix.engine)
         env:
-          DATABASE_ENGINE: ${{ matrix.engine }}
+          DATABASE_ENGINE: ${{ matrix.driver || matrix.engine }}
         run: |
           python -c "import os,sys; sys.path.insert(0,'public/database-bridge'); from native_sql import plan_for; print(*plan_for(os.environ['DATABASE_ENGINE'])['install'].split(),sep='\n')" > "$RUNNER_TEMP/sql-driver.txt"
           python -m pip install -r "$RUNNER_TEMP/sql-driver.txt"

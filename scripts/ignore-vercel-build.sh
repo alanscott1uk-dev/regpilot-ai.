@@ -49,6 +49,7 @@ if [ "$VERCEL_GIT_COMMIT_REF" = "feature/traceability-benchmark-batch-20261106" 
       'Expand verified hosted inventory reads and resource checks across customer products|a0f802303d1f78eb4d8a819997fceab370322afb') exit 1 ;;
       'Check GitLab merge requirements and Google Cloud bucket settings on authorised reads|d11101814dadfdae8008f71a4eb3effc871752ec') exit 1 ;;
       'Verify all forty mapped resource checks in the release suite|4b76bb1b701ab0108923201fec209eb2f818594f') exit 1 ;;
+      'Verify credential recovery on MariaDB Percona Server and TimescaleDB|1d4f83a76d50a31f4ed2724730db3eff50752542') exit 1 ;;
     esac
   fi
   exit 0

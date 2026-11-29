@@ -19,7 +19,15 @@ def command(*args, **kwargs):
 
 
 kind = sys.argv[1]
-pg = kind == "postgres"
+# Compatible products share a collector plan. Verify the actual server before using it.
+compatibility = {
+    "mariadb": ("mysql", "mariadb:11.4@sha256:3142de550b6cd60c30636e2b260eb2f923fe10a5675e88dc86a8ea09eacda8c5"),
+    "percona": ("mysql", "percona/percona-server:8.4@sha256:e95917e6dc1242a773e35a1d93f2ede275c9b48eab4354c446d64cefe6bb79be"),
+    "timescaledb": ("postgres", "timescale/timescaledb:2.19.3-pg17@sha256:4c16bc1477e87128710e9846fd3f41aa961fce94a6f5d24c4825947ff706b8af"),
+}
+engine = compatibility[kind][0] if kind in compatibility else kind
+pg = engine == "postgres"
+server_version = None
 extra = {"mssql":mssql, "tidb":tidb, "mongodb":mongodb, "cockroachdb":cockroachdb}
 engines = {
     "mssql": (None, "5.1.3", "b5ea17b1-f170-46dc-bc31-cc744ca984c1", None),
@@ -30,17 +38,21 @@ engines = {
     "mysql": ("mysql:8.4", "3.53.10", "435bb9a5-7887-4809-aa58-28c27df0d7ad", "MYSQL_ROOT_PASSWORD"),
     "clickhouse": ("clickhouse/clickhouse-server:25.8", "0.4.0", "bad83517-5e54-4a3d-9b53-63e85fbd4d7c", "CLICKHOUSE_PASSWORD")
 }
-db_image, version, definition, password_env = engines[kind]
+db_image, version, definition, password_env = engines[engine]
+if kind in compatibility:
+    db_image = compatibility[kind][1]
+if kind == "mariadb":
+    password_env = "MARIADB_ROOT_PASSWORD"
 source = "airbyte/source-" + kind
 network = "regpilot-" + kind
 instance = "evidence-" + kind
 admin, first, second = [secrets.token_hex(20) for _ in range(3)]
-native = kind in ("postgres", "mysql", "mssql", "clickhouse")
+native = engine in ("postgres", "mysql", "mssql", "clickhouse")
 if native:
     sys.path.insert(0, str(Path("public/database-bridge").resolve()))
     from native_sql import plan_for
-    collection_plan = plan_for(kind)
-    source = "regpilot/sql-" + kind
+    collection_plan = plan_for(engine)
+    source = "regpilot/sql-" + engine
     definition, version, digest = (collection_plan[key] for key in ("definitionId", "version", "artifactDigest"))
 else:
     command("docker", "pull", source + ":" + version, stdout=subprocess.DEVNULL)
@@ -60,6 +72,8 @@ try:
         command("docker", "run", "-d", "--name", instance, "--network", network,
                 "-e", password_env, *admin_options, db_image)
         cli = (["psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1"] if pg else ["mysql", "-uroot"])
+        if kind == "mariadb":
+            cli = ["mariadb", "-uroot"]
         if kind == "clickhouse":
             cli = ["clickhouse-client", "--user", "fixture_admin", "--multiquery"]
         def query(sql, check=True):
@@ -72,17 +86,33 @@ try:
                 raise RuntimeError("Fixture SQL failed (%s): %s" % (completed.returncode, codes))
             return completed
         for attempt in range(90):
-            if query("select 1;", False).returncode == 0 and (kind != "mysql" or
-                    subprocess.run(["docker","exec",instance,"mysqladmin","--protocol=tcp","ping"],capture_output=True).returncode == 0):
+            if query("select 1;", False).returncode == 0 and (engine != "mysql" or
+                    subprocess.run(["docker","exec",instance,"mariadb-admin" if kind == "mariadb" else "mysqladmin","--protocol=tcp","ping"],capture_output=True).returncode == 0):
                 break
             time.sleep(2)
+        if kind in ("mariadb", "percona"):
+            identity = query("SELECT VERSION(), @@version_comment;").stdout
+            if kind not in identity.lower():
+                raise RuntimeError(f"The server did not identify itself as {kind}.")
+            server_version = identity.strip().splitlines()[-1]
+        if kind == "timescaledb":
+            query("CREATE EXTENSION IF NOT EXISTS timescaledb;")
+            identity = query("SELECT extversion FROM pg_extension WHERE extname='timescaledb';").stdout
+            if not re.search(r"(?m)^\s*2\.19\.3\s*$", identity):
+                raise RuntimeError("The selected TimescaleDB extension was not active.")
+            server_version = "2.19.3"
         if pg:
             query("CREATE TABLE release_gate(id int primary key, decision text); CREATE USER source_reader PASSWORD '" + first +
                   "'; GRANT SELECT ON release_gate TO source_reader; INSERT INTO release_gate VALUES(1,'accepted'),(2,'accepted'),(3,'hold');")
+            if kind == "timescaledb":
+                query("SELECT create_hypertable('release_gate','id',chunk_time_interval => 1000,migrate_data => true);")
+                exists = query("SELECT hypertable_name FROM timescaledb_information.hypertables WHERE hypertable_name='release_gate';")
+                if not re.search(r"(?m)^\s*release_gate\s*$", exists.stdout):
+                    raise RuntimeError("The monitored table was not a TimescaleDB hypertable.")
             cfg = {"host": instance, "port": 5432, "database": "postgres", "schemas": ["public"], "username": "source_reader",
                    "tunnel_method": {"tunnel_method": "NO_TUNNEL"}, "replication_method": {"method": "Standard"},
                    "ssl_mode": {"mode": "disable"}}
-        elif kind == "mysql":
+        elif engine == "mysql":
             query("CREATE DATABASE evidence; CREATE TABLE evidence.release_gate(id int primary key, decision varchar(32)); "
                   "CREATE USER 'source_reader'@'%' IDENTIFIED BY '" + first +
                   "'; GRANT SELECT ON evidence.* TO 'source_reader'@'%'; INSERT INTO evidence.release_gate VALUES(1,'accepted'),(2,'accepted'),(3,'hold');")
@@ -147,7 +177,7 @@ try:
             rotate()
         elif pg:
             query("UPDATE release_gate SET decision='accepted' WHERE id=3; ALTER USER source_reader PASSWORD '" + second + "';")
-        elif kind == "mysql":
+        elif engine == "mysql":
             query("UPDATE evidence.release_gate SET decision='accepted' WHERE id=3; ALTER USER 'source_reader'@'%' IDENTIFIED BY '" + second + "';")
         else:
             query("ALTER TABLE evidence.release_gate UPDATE decision='accepted' WHERE id=3 SETTINGS mutations_sync=1; "
@@ -163,9 +193,11 @@ try:
         Path("database-acceptance-envelopes.json").write_text(json.dumps(envelopes))
         report = {"source": source, "version": version, "digest": digest, "before": old, "retiredCredentialRejected": True,
                   "renewed": renewed, "scope": "Disposable CI database"}
+        if kind in compatibility:
+            report.update(serverProduct=kind, serverVersion=server_version, serverImage=db_image)
         Path("live-" + kind + "-evidence.json").write_text(json.dumps(report, indent=2))
         print(json.dumps(report))
-        if pg:
+        if kind == "postgres":
             from stock_monitor_cadence import check_cadence
             check_cadence(folder, plan, config, digest, network, query, config_for)
 finally:

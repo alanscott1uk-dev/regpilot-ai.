@@ -16,6 +16,7 @@ export default async function Sources({searchParams}:{searchParams:Promise<Recor
     <nav className={css.nav}><a href="/">RegPilot AI</a><a href="/integration-directory">Integration directory</a><a href="/integration-benchmark">Verified monitoring benchmark</a></nav>
     <header className={css.header}><h1>Database and source integrations</h1><p>Choose a source, download its collection plan and evaluate a control on your own infrastructure.</p></header>
     <section className={css.panel}><h2>Native SQL monitoring</h2><p>Run scheduled checks on your own database using a read-only account. The collector reads the control field and the record identifier you select. <a href="/api/tools/database-bridge">Download the collector</a> · <a href="/database-bridge/setup.txt">Setup instructions</a></p>
+    <p>For MariaDB and Percona Server for MySQL, choose the MySQL plan. For TimescaleDB hypertables, choose the PostgreSQL plan. Grant the collector read access to the table that holds your control evidence.</p>
     <div className={css.pages}>{Object.entries(nativePlans).map(([engine,plan])=><a key={engine} href={'/api/tools/database-bridge/'+engine} download>{plan.name} plan</a>)}</div></section>
     <section className={css.panel}><div className={css.intro}><h2>Source catalogue</h2><a href={href(data?.page||1)}>Refresh view</a></div>
     {data?<><p><strong>{data.counts.total} source definitions</strong> from Airbyte · {data.counts.databases} database definitions · {data.counts.plans} collection plans with a checked image digest</p>
