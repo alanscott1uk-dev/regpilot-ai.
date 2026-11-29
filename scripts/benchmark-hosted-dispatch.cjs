@@ -38,7 +38,8 @@ async function main() {
   const fixtures = [];
   for (let n = 0; n < 4; n++) fixtures.push(await assuranceFixture());
   process.env.REGPILOT_AI_ALLOWED_EMAILS = fixtures.flatMap((f) => f.users.map((u) => u.email)).join(',');
-  const products = [...new Map(productReads.map((r) => [r.family, r])).values()];
+  const products = productReads;
+  const families = new Set(products.map((r) => r.family));
   const byAccount = new Map(),
     byScope = new Map(),
     byId = new Map();
@@ -73,6 +74,12 @@ async function main() {
     qualified: true,
     qualificationExpiresAt: future,
     operatorId: 'operator',
+    loggingEnabled: true,
+    retentionDays: 90,
+    lastEventAt: past,
+    granteeId: 'grantee',
+    effective: true,
+    effectiveFrom: past,
     completed: true,
     assessed: true,
     expiresAt: future,
@@ -86,11 +93,11 @@ async function main() {
     if (u.pathname.endsWith('/oauth/token'))
       return Response.json({ access_token: 'fixture', expires_in: 3600 });
     if (u.pathname.endsWith('/accounts')) {
-      const row = byScope.get([u.searchParams.get('external_user_id'), u.searchParams.get('app')].join('/'));
-      assert.ok(row);
+      const rows = byScope.get([u.searchParams.get('external_user_id'), u.searchParams.get('app')].join('/'));
+      assert.ok(rows);
       return Response.json({
-        data: [{ id: row.account, healthy: true, app: { name_slug: row.product.app } }],
-        page_info: { total_count: 1 },
+        data: rows.map(row => ({ id: row.account, healthy: true, app: { name_slug: row.product.app } })),
+        page_info: { total_count: rows.length },
       });
     }
     assert.ok(u.pathname.endsWith('/actions/run'));
@@ -163,7 +170,9 @@ async function main() {
           };
           const row = { account, org: f.a.id, product, policy };
           byAccount.set(account, row);
-          byScope.set('regpilot-' + f.a.id + '/' + product.app, row);
+          const scopeKey = 'regpilot-' + f.a.id + '/' + product.app;
+          if (!byScope.has(scopeKey)) byScope.set(scopeKey, []);
+          byScope.get(scopeKey).push(row);
           const select = { app: product.app, action: product.action, account, policy };
           const preview = await productMonitorCommand(f.o, { op: 'PREVIEW', ...select });
           assert.ok(preview.observable);
@@ -208,7 +217,7 @@ async function main() {
         const obs = verifiedObservation(r),
           row = byId.get(r.connectorId);
         assert.ok(row && obs);
-        unique.add(row.product.family);
+        unique.add(row.product.app + '/' + row.product.action);
         assert.equal(obs.checks.find((c) => c.id === 'approved-resources').status, 'PASS');
         assert.equal(obs.checks.find((c) => c.id === 'unreviewed-resources').status, 'PASS');
         assert.equal(
@@ -224,7 +233,8 @@ async function main() {
       assert.equal(upstream - startReads, products.length);
       phases.push({
         phase: phase ? 'injected field failure' : 'all settings healthy',
-        families: unique.size,
+        families: families.size,
+        distinctActions: unique.size,
         workspaces: fixtures.length,
         receipts: runs.length,
         upstreamFixtureReads: upstream - startReads,
@@ -237,7 +247,8 @@ async function main() {
       environment:
         'Disposable PostgreSQL, simulated Pipedream grants and product responses, accelerated dispatch times',
       approvalMs,
-      distinctFamilies: products.length,
+      distinctFamilies: families.size,
+      distinctActions: products.length,
       profiles: profileNames,
       phases,
     };

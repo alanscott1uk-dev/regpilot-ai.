@@ -1,5 +1,5 @@
 import {z} from 'zod';
-type Rule={field:string;label:string;type:'true'|'false'|'recent'|'until'|'present'|'separate'|'ordered';days?:number;other?:string};
+type Rule={field:string;label:string;type:'true'|'false'|'recent'|'until'|'present'|'separate'|'ordered'|'minimum';minimum?:number;days?:number;other?:string};
 const yes=(field:string,label:string):Rule=>({field,label,type:'true'});
 const recent=(field:string,label:string,days:number):Rule=>({field,label,type:'recent',days});
 const until=(field:string,label:string):Rule=>({field,label,type:'until'});
@@ -12,11 +12,14 @@ export const profiles:Record<string,{name:string;rules:Rule[]}>={
  changeApproval:{name:'Production change approval',rules:[yes('approved','Change was approved'),{field:'approverId',other:'authorId',type:'separate',label:'Approver is independent of the change author'},{field:'deployedAt',other:'approvedAt',type:'ordered',label:'Deployment followed approval'}]},
  supplierPayment:{name:'Supplier payment authorisation',rules:[yes('verified','Payment details independently verified'),{field:'approverId',other:'requesterId',type:'separate',label:'Request and approval have separate owners'},{field:'paidAt',other:'approvedAt',type:'ordered',label:'Payment followed approval'}]},
  equipment:{name:'Equipment qualification',rules:[yes('qualified','Equipment is qualified for use'),until('qualificationExpiresAt','Qualification remains in date'),{field:'reviewerId',other:'operatorId',type:'separate',label:'Qualification has an independent reviewer'}]},
+ auditLogging:{name:'Audit logging and retention',rules:[yes('loggingEnabled','Audit logging enabled'),{field:'retentionDays',label:'Configured retention is at least 90 days',type:'minimum',minimum:90},recent('lastEventAt','Latest logged event within 24 hours',1)]},
+ accessGrant:{name:'Privileged access authorisation',rules:[yes('approved','Privileged grant approved'),{field:'approverId',other:'granteeId',type:'separate',label:'Approver differs from the grantee'},until('expiresAt','Grant end date has not passed'),recent('accessReviewedAt','Grant reviewed within 90 days',90)]},
+ controlledDocument:{name:'Controlled document release',rules:[yes('effective','Document marked effective'),{field:'approverId',other:'authorId',type:'separate',label:'Approver differs from author'},{field:'approvedAt',other:'modifiedAt',type:'ordered',label:'Approval covers the recorded revision'},{field:'effectiveFrom',other:'approvedAt',type:'ordered',label:'Effective date follows approval'}]},
  training:{name:'Staff competence',rules:[yes('completed','Training completed'),yes('assessed','Competence assessment recorded'),until('expiresAt','Qualification remains in date')]}
 };
 export const profileFields=(profile:string)=>[...new Set((profiles[profile]?.rules??[]).flatMap(rule=>rule.other?[rule.field,rule.other]:[rule.field]))];
 const path=z.string().max(150).regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*){0,4}$/).refine(v=>v.split('.').every(k=>!['constructor','prototype','__proto__'].includes(k)));
-export const resourceProfile=z.enum(['identity','endpoint','recovery','calibration','laboratory','training','changeApproval','supplierPayment','equipment']);
+export const resourceProfile=z.enum(['identity','endpoint','recovery','calibration','laboratory','training','changeApproval','supplierPayment','equipment','auditLogging','accessGrant','controlledDocument']);
 export const resourcePolicy=z.object({profile:resourceProfile,mapping:z.record(z.string().max(40),path)}).strict().refine(p=>{
  const fields=profileFields(p.profile);return Object.keys(p.mapping).length===fields.length&&fields.every(k=>Object.hasOwn(p.mapping,k))&&new Set(Object.values(p.mapping)).size===fields.length;
 },'Map every field to a distinct source field');
@@ -33,7 +36,7 @@ export function suggestResourceFields(rows:unknown[],profile:ResourcePolicy['pro
   for(const [key,item] of Object.entries(value)){
    if(!/^[a-zA-Z][a-zA-Z0-9_]{0,49}$/.test(key))continue;
    const name=normal(key),path=prefix+key,match=byName.get(name);
-   if(match&&path.length<=150&&(typeof item==='boolean'||typeof item==='string'))paths.get(match)!.add(path);
+   if(match&&path.length<=150&&(typeof item==='boolean'||typeof item==='string'||typeof item==='number'&&Number.isFinite(item)))paths.get(match)!.add(path);
    if(depth<4&&groups.has(name))inspect(item,path+'.',depth+1);
   }
  }
@@ -57,6 +60,7 @@ export function evaluateResource(row:unknown,policy:ResourcePolicy,now:number):R
   const value=read(row,policy.mapping[rule.field]),other=rule.other?read(row,policy.mapping[rule.other]):null;
   let result:boolean|undefined;
   if(rule.type==='true'||rule.type==='false'){if(typeof value==='boolean')result=value===(rule.type==='true');}
+  if(rule.type==='minimum'&&typeof value==='number'&&Number.isSafeInteger(value)&&value>=0)result=value>=rule.minimum!;
   if(rule.type==='present'&&typeof value==='string')result=value.trim().length>0;
   if(rule.type==='separate'&&typeof value==='string'&&typeof other==='string'&&value.trim()&&other.trim())result=value.trim()!==other.trim();
   if(rule.type==='until'&&Number.isFinite(instant(value)))result=instant(value)>now;

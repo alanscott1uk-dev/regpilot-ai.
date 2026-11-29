@@ -15,8 +15,12 @@ CELLS=re.compile(r"<dt\b[^>]*>(.*?)</dt>\s*<dd\b[^>]*>(.*?)</dd>",re.I|re.S)
 TAG=re.compile(r"<[^>]+>")
 
 
-def verify(source,output,cache):
+def verify(source,output,cache,existing=None,per_app=1):
     proposals=json.loads(source.read_bytes())
+    previous=json.loads(existing.read_bytes()) if existing else None
+    if previous and previous["revision"]!=proposals["revision"]:
+        raise ValueError("Use the same upstream revision for an incremental publication check.")
+    verified_families=set(previous["products"]) if previous else set()
     cache.mkdir(parents=True,exist_ok=True)
     rate=Lock()
     next_request=[0.]
@@ -36,14 +40,16 @@ def verify(source,output,cache):
         family,apps=entry
         confirmed=[]
         for slug,actions in sorted(apps.items()):
-            for action,version,prop in actions:
+            verified=0
+            for action,version,prop,*limits in actions:
                 key=slug+"-"+action
-                stored=cache/(key+"@"+version+".json")
+                public_slug=slug.strip("_").replace("_","-")
+                stored=cache/(public_slug+"--"+key+"@"+version+".json")
                 if stored.is_file():
                     fields=json.loads(stored.read_text())
                 else:
                     try:
-                        fields=fetch("https://pipedream.com/apps/"+slug+"/actions/"+action)
+                        fields=fetch("https://pipedream.com/apps/"+public_slug+"/actions/"+action)
                     except HTTPError as ex:
                         if ex.code in (404,410):fields={}
                         elif ex.code==429:
@@ -55,12 +61,13 @@ def verify(source,output,cache):
                 auth=fields.get("Authentication","").strip()
                 if (fields.get("Registry key")==key and fields.get("Version")==version and fields.get("Read-only")=="Yes"
                         and fields.get("Destructive")=="No" and auth.lower() not in ("","none","no auth","no authentication","not required","public","n/a")):
-                    confirmed.append([slug,action,version,prop,fields["App"],auth])
-                    break
+                    confirmed.append([slug,action,version,prop,fields["App"],auth,public_slug,*limits])
+                    verified+=1
+                    if verified>=per_app:break
         return family,confirmed
     result={}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for index,(family,rows) in enumerate(pool.map(check,proposals["products"].items()),1):
+        for index,(family,rows) in enumerate(pool.map(check,((f,a) for f,a in proposals["products"].items() if f not in verified_families)),1):
             if rows:result[family]=rows
             if index%100==0:print(index,"products inspected,",len(result),"confirmed",flush=True)
     payload={"revision":proposals["revision"],"sourceDigest":proposals["sourceDigest"],"checkedAt":datetime.now(timezone.utc).isoformat(),
@@ -71,4 +78,6 @@ def verify(source,output,cache):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("source",type=Path);p.add_argument("output",type=Path);p.add_argument("--cache",required=True,type=Path)
-    a=p.parse_args();verify(a.source,a.output,a.cache)
+    p.add_argument("--exclude-published",type=Path,help="Only verify families absent from this pinned registry.")
+    p.add_argument("--per-app",type=int,choices=range(1,11),default=1,help="Retain multiple independently verified inventory operations per app.")
+    a=p.parse_args();verify(a.source,a.output,a.cache,a.exclude_published,a.per_app)

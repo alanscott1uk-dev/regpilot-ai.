@@ -11,7 +11,7 @@ import {pdAccounts,pdSample,readProduct,pdLink} from '../lib/connectors/pipedrea
 import {githubInventoryChecks} from '../lib/connectors/github-inventory-checks';
 import {runStagingProductProbe,stagingProbeTarget,stagingProductHistory} from '../lib/server/staging-product-probe';
 import {pdConfig,pdProjectHealth} from '../lib/connectors/pipedream-client';
-import {profiles,profileFields,type ResourcePolicy} from '../lib/connectors/resource-control';
+import {profiles,profileFields,evaluateResource,suggestResourceFields,type ResourcePolicy} from '../lib/connectors/resource-control';
 import {monitoringProduct} from '../lib/connectors/monitoring-product';
 
 const setup=()=>Object.assign(process.env,{REGPILOT_WORKSPACE_ENABLED:'true',REGPILOT_CONNECTORS_ENABLED:'true',REGPILOT_CONNECTOR_ENCRYPTION_KEY:'ef'.repeat(32),
@@ -153,7 +153,7 @@ test('a mapped product policy detects a settings failure with unchanged inventor
  assert.ok(!JSON.stringify(before).includes('private-'));
 });
 
-test('all nine mapped control profiles execute on pinned product samples',()=>{
+test('all mapped control profiles execute on pinned product samples',()=>{
  setup();
  const org='794e38e1-b6aa-40ab-9b5f-925f87138d6a',product=productReads[0];
  const now=Date.now(),past=new Date(now-60000).toISOString(),future=new Date(now+86400000).toISOString();
@@ -161,7 +161,7 @@ test('all nine mapped control profiles execute on pinned product samples',()=>{
   restoredAt:past,certificateId:'fixture-certificate',validUntil:future,inRange:true,sampledAt:past,approved:true,authorisedReviewer:true,
   reviewerId:'reviewer',authorId:'author',decidedAt:past,modifiedAt:past,approverId:'approver',deployedAt:past,approvedAt:past,
   verified:true,requesterId:'requester',paidAt:past,qualified:true,qualificationExpiresAt:future,operatorId:'operator',
-  completed:true,assessed:true,expiresAt:future};
+  completed:true,assessed:true,expiresAt:future,loggingEnabled:true,retentionDays:90,lastEventAt:past,granteeId:'grantee',effective:true,effectiveFrom:past};
  for(const profile of Object.keys(profiles) as ResourcePolicy['profile'][]){
   const mapping=Object.fromEntries(profileFields(profile).map(field=>[field,'source.'+field]));
   const sample=pdSample([{id:'private-fixture',source:fields}],org,product,{profile,mapping});
@@ -212,7 +212,7 @@ test('every published product emits a pinned account-scoped read and keeps provi
     return Response.json({data:[{id:'apn_abc123',healthy:true,app:{name_slug:product.app}}],page_info:{total_count:1}});
    }
    assert.equal(req.pathname,'/v1/connect/proj_unitFixture/actions/run');
-   assert.deepEqual(JSON.parse(String(opts?.body)),{id:product.app+'-'+product.action,version:product.version,external_user_id:'regpilot-'+org,configured_props:{...(product.app==='github'&&product.action==='list-repositories'?{maxResults:100,sort:'full_name',direction:'asc'}:{}),[product.prop]:{authProvisionId:'apn_abc123'}}});reads++;
+   assert.deepEqual(JSON.parse(String(opts?.body)),{id:product.app+'-'+product.action,version:product.version,external_user_id:'regpilot-'+org,configured_props:{...product.fixedProps,[product.prop]:{authProvisionId:'apn_abc123'}}});reads++;
    return Response.json({ret:[{label:'private description',value:'customer-inventory-id'}],os:[]});
   };
   const returned=await readProduct(org,'apn_abc123',product,fetcher);
@@ -433,4 +433,33 @@ test('GitHub trial pins yesterday’s scoped worker receipt for independent revi
   for(const [i,k] of keys.entries()){if(saved[i]===undefined)delete process.env[k];else process.env[k]=saved[i];}
   await db.workerRun.deleteMany({where:{id:{in:ids}}});await f.cleanup();
  }
+});
+
+test('nested API envelopes preserve real provider identifiers and refuse ambiguous collections',()=>{
+ setup();
+ const recipe=productReads[0],org='scope';
+ const rows=[{sys_id:'one'},{objectId:'two'},{resource_id:'three'}];
+ assert.deepEqual(pdSample({response:{data:{items:rows}}},org,recipe),pdSample(rows,org,recipe));
+ assert.equal(pdSample({result:{data:{items:[]}}},org,recipe).count,0);
+ for(const invalid of [{data:{one:[],two:[]}},{response:{data:{result:{results:{items:[]}}}}},{data:{items:[{id:1},{id:1}]}},{response:{count:0}},{data:{items:[]},result:{items:[]}}])
+  assert.throws(()=>pdSample(invalid,org,recipe));
+});
+
+test('Salesforce describe reads use the API name across label changes and reject ambiguous records',()=>{
+ setup();
+ const recipe=productReads.find(r=>r.app==='salesforce_rest_api'&&r.action==='list-objects')!;
+ const object={name:'Vendor_Audit__c',label:'Audit',custom:true};
+ const sample=pdSample([object],'scope',recipe);
+ assert.equal(sample.digest,pdSample([{...object,label:'Vendor review'}],'scope',recipe).digest);
+ assert.throws(()=>pdSample([object,{...object,label:'Other'}],'scope',recipe));
+ assert.throws(()=>pdSample([{label:'Audit'}],'scope',recipe));
+ assert.throws(()=>pdSample([object],'scope',productReads[0]));
+});
+test('audit retention preserves the 90 day boundary and the difference between missing and short retention',()=>{
+ const mapping=Object.fromEntries(profileFields('auditLogging').map(field=>[field,'settings.'+field]));
+ const policy={profile:'auditLogging' as const,mapping};
+ for(const [value,state] of [[90,'PASS'],[89,'FAIL'],[0,'FAIL'],[-1,'UNKNOWN'],['90','UNKNOWN'],[null,'UNKNOWN']] as const){
+  assert.equal(evaluateResource({settings:{retentionDays:value}},policy,Date.now())[1],state);
+ }
+ assert.equal(suggestResourceFields([{settings:{retention_days:90}}],'auditLogging').retentionDays,'settings.retention_days');
 });

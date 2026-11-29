@@ -46,6 +46,7 @@ if [ "$VERCEL_GIT_COMMIT_REF" = "feature/traceability-benchmark-batch-20261106" 
       'Trace credential recovery and evidence gaps across audits releases and market sources|90e09e8c918d9863f10189bf0eac3cf261b5cb96') exit 1 ;;
       'Run scoped competitor trials across the full register and verify supplier and group risk coverage|5bbb821d3437168c570ac8373a1ebc4ba56aad01') exit 1 ;;
       'Measure independent publication routing accuracy across UK EU and US markets|c9736c13fe4bceedd0833ab50d8bb4f65d73607f') exit 1 ;;
+      'Expand verified hosted inventory reads and resource checks across customer products|a0f802303d1f78eb4d8a819997fceab370322afb') exit 1 ;;
     esac
   fi
   exit 0

@@ -22,6 +22,7 @@ function parse(file){
 function sourceInventory(app,action,ast){
  const run=fields(action).get('run')?.getText(ast)??'';
  const option=run.match(/\.propDefinitions\.(\w+)\.options/);
+ if(!option&&/for\s+await\s*\(/.test(run)&&/this\.[\w$]+\.paginate\(/.test(run))return true;
  if(!option)return /(?:await|return)\s+(?:this\.|[^;]*?axios\()/.test(run);
  const definition=value(value(app.obj,'propDefinitions'),option[1]);
  const fn=fields(definition).get('options'),source=fn?.getText(app.ast);
@@ -30,6 +31,40 @@ function sourceInventory(app,action,ast){
  if(!/(?:await|yield|return)\s+[^;]{0,180}(?:this\.[\w$]+\s*\(|(?:axios|fetch)\s*\()/.test(source))return false;
  const parameter=fn.parameters[0];
  return !(parameter&&!parameter.initializer&&!parameter.questionToken&&/\.call\(\s*this\.\w+\s*\)/.test(run));
+}
+// Resolve only literal properties from this action or its authenticated app.
+function optionalInputs(props,appProp,binding,app,ast){
+ const limits={};
+ for(const p of props.properties){
+  const name=p.name?.text;
+  if(name===appProp)continue;
+  if(!name||!ts.isPropertyAssignment(p)||!ts.isObjectLiteralExpression(p.initializer))return null;
+  const local=p.initializer,ref=value(local,'propDefinition');
+  let original;
+  if(ref){
+   if(!ts.isArrayLiteralExpression(ref)||ref.elements.length!==2||!ts.isIdentifier(ref.elements[0])||
+      ref.elements[0].text!==binding||!ts.isStringLiteral(ref.elements[1]))return null;
+   original=value(value(app.obj,'propDefinitions'),ref.elements[1].text);
+   if(!original||!ts.isObjectLiteralExpression(original))return null;
+  }
+  if([local,original].some(obj=>obj?.properties.some(ts.isSpreadAssignment)))return null;
+  const setting=key=>value(local,key)??value(original,key);
+  const def=setting('default'),optional=setting('optional')?.kind===ts.SyntaxKind.TrueKeyword;
+  if(['limit','maxResults','pageSize','perPage'].includes(name)){
+   if(!['integer','number'].includes(setting('type')?.text))return null;
+   const min=setting('min'),max=setting('max');
+   if((min&&!ts.isNumericLiteral(min))||(max&&!ts.isNumericLiteral(max)))return null;
+   const ceiling=Math.min(100,max?Number(max.text):100,def&&ts.isNumericLiteral(def)?Number(def.text):100);
+   if(!Number.isInteger(ceiling)||ceiling<Math.max(1,min?Number(min.text):1))return null;
+   limits[name]=ceiling;
+  }else if(['page','pageNumber'].includes(name)&&def&&ts.isNumericLiteral(def)){
+   if(![0,1].includes(Number(def.text)))return null;
+  }else{
+   if(!optional||!['string','string[]','boolean','integer','number'].includes(setting('type')?.text))return null;
+   if(def&&!ts.isStringLiteral(def)&&!ts.isNumericLiteral(def)&&![ts.SyntaxKind.FalseKeyword,ts.SyntaxKind.TrueKeyword].includes(def.kind))return null;
+  }
+ }
+ return limits;
 }
 const digest=createHash('sha256'), groups=new Map();
 for(const entry of fs.readdirSync(source,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name,'en'))){
@@ -54,22 +89,21 @@ for(const entry of fs.readdirSync(source,{withFileTypes:true}).sort((a,b)=>a.nam
   const binding=ast.statements.find(s=>ts.isImportDeclaration(s)&&s.moduleSpecifier.text==='../../'+appFile)?.importClause?.name?.text;
   const appProp=props.properties.find(p=>ts.isShorthandPropertyAssignment(p)?p.name.text===binding:ts.isPropertyAssignment(p)&&ts.isIdentifier(p.initializer)&&p.initializer.text===binding)?.name?.text;
   if(!appProp||!binding||!/^[$A-Za-z_][\w$]*$/.test(appProp))continue;
-  const others=props.properties.filter(p=>p.name?.text!==appProp);
-  if(others.some(p=>!['page','limit','pageSize','maxResults','perPage','pageNumber'].includes(p.name?.text)||
-     !ts.isObjectLiteralExpression(p.initializer??ast)||!ts.isNumericLiteral(value(p.initializer,'default')??ast)))continue;
+  const fixed=optionalInputs(props,appProp,binding,app,ast);
+  if(!fixed)continue;
   const run=fields(obj).get('run');
   if(!run||!ts.isMethodDeclaration(run)||!run.body)continue;
   const impl=run.body.getText(ast);
   if(!impl.includes('return ')||!impl.includes('await ')||/\b(?:this\.)?\$?emit\s*\(|\.(?:post|put|patch|delete|create|update|remove|send|trigger|executeCommand)[A-Z(]/.test(impl))continue;
   const options=item.endsWith('-options');
   if(options&&!/options|\.map\(/.test(impl))continue;
-  choices.push({item,v:version,prop:appProp,options});
+  choices.push({item,v:version,prop:appProp,options,fixed});
   digest.update(path.relative(source,file)+'\0'+createHash('sha256').update(text).digest('hex')+'\n');
  }
  if(!choices.length)continue;
  choices.sort((a,b)=>Number(a.options)-Number(b.options)||a.item.localeCompare(b.item,'en'));
  const product=family(slug),record=groups.get(product)??{};
- record[slug]=choices.map(r=>[r.item,r.v,r.prop]);
+ record[slug]=choices.map(r=>[r.item,r.v,r.prop,...(Object.keys(r.fixed).length?[r.fixed]:[])]);
  groups.set(product,record);
 }
 const products=Object.fromEntries([...groups].sort(([a],[b])=>a<b?-1:1));

@@ -81,19 +81,20 @@ function stableId(row:unknown):string|null{
  if(typeof row==='string'||typeof row==='number'&&Number.isSafeInteger(row))return String(row);
  if(!row||typeof row!=='object'||Array.isArray(row))return null;
  const record=row as Record<string,unknown>;
- for(const k of ['id','gid','uuid','key','uid','ID','Id','slug',...(Object.hasOwn(record,'label')?['value']:[])]){
+ for(const k of ['id','gid','uuid','key','uid','ID','Id','slug','sys_id','objectId','resourceId','resource_id',...(Object.hasOwn(record,'label')?['value']:[])]){
   const v=record[k];if(typeof v==='string'&&v.trim()&&v.length<=1000||typeof v==='number'&&Number.isSafeInteger(v))return String(v);
  }
  return null;
 }
-function inventory(value:unknown):unknown[]{
+function inventory(value:unknown,depth=0):unknown[]{
  if(Array.isArray(value))return value;
  if(value&&typeof value==='object'){
   if(stableId(value)!==null)return [value];
   const entries=Object.entries(value).filter(([k,v])=>Array.isArray(v)&&!['errors','warnings','links','logs'].includes(k));
   if(entries.length===1)return entries[0][1] as unknown[];
-  const data=(value as Record<string,unknown>).data;
-  if(data&&typeof data==='object'&&!Array.isArray(data)&&stableId(data)!==null)return [data];
+  if(entries.length>1||depth>=3)throw new CollectionError('INVALID_RESPONSE');
+  const containers=Object.entries(value).filter(([key,v])=>['data','result','response','results'].includes(key)&&v!==null&&typeof v==='object');
+  if(containers.length===1)return inventory(containers[0][1],depth+1);
  }
  throw new CollectionError('INVALID_RESPONSE');
 }
@@ -101,7 +102,15 @@ export function pdSample(ret:unknown,org:string,recipe:ProductRead,policy?:Polic
  const salt=process.env.REGPILOT_CONNECTOR_ENCRYPTION_KEY;
  if(!salt||!/^[\da-f]{64}$/i.test(salt))throw new CollectionError('PROVIDER_DISABLED');
  const rows=inventory(ret);if(rows.length>1000)throw new CollectionError('SCOPE_LIMIT');
- const ids=rows.map(stableId);
+ // The Salesforce describe action returns API names shared across locales. Display labels can change.
+ const salesforceObjects=recipe.app==='salesforce_rest_api'&&recipe.action==='list-objects';
+ const ids=rows.map(row=>{
+  if(salesforceObjects&&row&&typeof row==='object'&&Object.hasOwn(row,'name')){
+   const name=(row as {name?:unknown}).name;
+   return typeof name==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,254}$/.test(name)?name:null;
+  }
+  return stableId(row);
+ });
  if(ids.some(v=>!v)||new Set(ids).size!==ids.length)throw new CollectionError('INVALID_RESPONSE');
  const keys=(ids as string[]).map(id=>createHmac('sha256',Buffer.from(salt,'hex')).update(JSON.stringify([org,recipe.app,recipe.action,id])).digest('hex'));
  const checks=recipe.app==='github'&&recipe.action==='list-repositories'?{policyChecks:githubInventoryChecks(rows)}:{};
