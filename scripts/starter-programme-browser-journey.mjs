@@ -87,7 +87,7 @@ export async function starterProgrammeJourney(browser,base,viewport,name){
    }
    assert.equal(new URL(request.url()).searchParams.get('framework'),clinical);
    return route.fulfill({json:{organizationId:first,canEdit:true,owners:[{id:owner,email:'owner@example.invalid'}],audits:[],selected:{
-    profile:{id:clinical,name:clinicalName,source:'eu',url:'https://eur-lex.europa.eu/eli/reg/2014/536/oj/eng',count:99,digest:'a'.repeat(64)},active:!!auditScope,scope:auditScope,assessed:0,page:1,pages:7,total:99,rows:[]
+    profile:{id:clinical,name:clinicalName,source:'eu',url:'https://eur-lex.europa.eu/eli/reg/2014/536/oj/eng',count:99,digest:'a'.repeat(64)},active:!!auditScope,scope:auditScope,assessed:0,coverage:{applicable:0,evidenced:0,missingEvidence:0,excluded:0,reviewNeeded:0,unassessed:99},outstanding:[],page:1,pages:7,total:99,rows:[]
    }}});
   });
   await page.goto(base+'/audit-programmes');
