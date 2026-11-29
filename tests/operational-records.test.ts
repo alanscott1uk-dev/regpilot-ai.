@@ -166,7 +166,11 @@ test('private ChatGPT Action exposes the three scoped lookup operations and reso
 
 test('resource controls require distinct mapped fields, typed values and independent current decisions',async()=>{
  const {evaluateResource,resourcePolicy,profileFields,profiles}=await import('../lib/connectors/resource-control');
- assert.equal(Object.values(profiles).reduce((total,profile)=>total+profile.rules.length,0),29);
+ assert.equal(Object.keys(profiles).length,12);
+ assert.equal(Object.values(profiles).reduce((total,profile)=>total+profile.rules.length,0),40);
+ for(const profile of Object.values(profiles)){
+  assert.equal(new Set(profile.rules.map(rule=>rule.field)).size,profile.rules.length);
+ }
  const mapping=Object.fromEntries(profileFields('laboratory').map(k=>[k,'decision.'+k]));
  const policy=resourcePolicy.parse({profile:'laboratory',mapping});
  assert.equal(resourcePolicy.safeParse({profile:'laboratory',mapping:{...mapping,reviewerId:mapping.authorId}}).success,false);
