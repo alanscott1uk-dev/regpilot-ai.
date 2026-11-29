@@ -463,3 +463,22 @@ test('audit retention preserves the 90 day boundary and the difference between m
  }
  assert.equal(suggestResourceFields([{settings:{retention_days:90}}],'auditLogging').retentionDays,'settings.retention_days');
 });
+test('GitLab membership and bucket security settings keep missing and inherited values unknown',()=>{
+ setup();
+ const gitlab=productReads.find(r=>r.app==='gitlab'&&r.action==='list-projects')!;
+ assert.equal(gitlab.fixedProps?.membership,true);
+ const project={id:101,only_allow_merge_if_pipeline_succeeds:true,only_allow_merge_if_all_discussions_are_resolved:false};
+ const checks=pdSample([project,{id:102}],'scope',gitlab).policyChecks!;
+ assert.deepEqual(checks.map(c=>c.status),['UNKNOWN','FAIL']);
+ assert.match(checks[1].observed,/1 failed, 1 unknown/);
+ const bucket=productReads.find(r=>r.app==='google_cloud'&&r.action==='list-buckets')!;
+ const metadata={id:'private-bucket',iamConfiguration:{uniformBucketLevelAccess:{enabled:true},publicAccessPrevention:'inherited'},versioning:{enabled:false}};
+ const sample=pdSample([{metadata}],'scope',bucket);
+ assert.deepEqual(sample.policyChecks!.map(c=>c.status),['PASS','UNKNOWN','FAIL']);
+ assert.equal(sample.digest,pdSample([metadata],'scope',bucket).digest);
+ assert.equal(pdSample([{...metadata,iamConfiguration:{publicAccessPrevention:'enforced'}}],'scope',bucket).policyChecks![1].status,'PASS');
+ assert.ok(pdSample([],'scope',bucket).policyChecks!.every(c=>c.status==='UNKNOWN'));
+ assert.ok(!JSON.stringify(sample).includes('private-bucket'));
+ const launchdarkly=productReads.find(r=>r.app==='launchdarkly'&&r.action==='list-members')!;
+ assert.equal(pdSample([{_id:'ld-member',email:'private@example.test'}],'scope',launchdarkly).count,1);
+});

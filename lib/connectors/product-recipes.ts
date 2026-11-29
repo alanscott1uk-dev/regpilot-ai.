@@ -2,11 +2,11 @@ import registry from '../../public/product-monitors/published.json';
 
 import extended from '../../public/product-monitors/expanded.json';
 
-export type ProductRead={family:string;app:string;action:string;version:string;prop:string;name:string;auth:string;publicSlug?:string;fixedProps?:Readonly<Record<string,string|number>>};
+export type ProductRead={family:string;app:string;action:string;version:string;prop:string;name:string;auth:string;publicSlug?:string;fixedProps?:Readonly<Record<string,string|number|boolean>>};
 type Published=Record<string,string[][]>;
 const publishedReads:ProductRead[]=Object.entries(registry.products as Published).flatMap(([family,items])=>
  items.map(([app,action,version,prop,name,auth])=>({family,app,action,version,prop,name,auth})));
-type ExtendedRow = [string, string, string, string, string, string, string, Record<string, number>?];
+type ExtendedRow = [string, string, string, string, string, string, string, Record<string, number | boolean>?];
 const extendedReads: ProductRead[] = Object.entries(extended.products as unknown as Record<string, ExtendedRow[]>)
   .flatMap(([family, rows]) => rows.map(([app, action, version, prop, name, auth, publicSlug, fixedProps]) =>
     ({ family, app, action, version, prop, name, auth, publicSlug, fixedProps })));

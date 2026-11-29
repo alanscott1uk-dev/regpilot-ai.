@@ -55,6 +55,9 @@ def merge(base, inputs):
                     for key, value in limits[0].items()
                 )):
                     raise ValueError(f'Unbounded input for {app}/{action}')
+                if (app, action, version) == ('gitlab', 'list-projects', '0.0.3'):
+                    # The unfiltered GitLab endpoint can return public projects outside the account.
+                    row = [*row[:7], {**(limits[0] if limits else {}), 'membership': True}]
                 seen.add((app, action))
                 products.setdefault(ALIASES.get(family, family), []).append(row)
     return {'revision': base['revision'], 'sourceDigests': sorted({i['sourceDigest'] for i in inputs}),

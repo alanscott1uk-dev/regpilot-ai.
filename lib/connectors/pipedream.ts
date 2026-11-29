@@ -4,6 +4,7 @@ import {accountLinkScopes,pdFailure,pdRequest} from './pipedream-client';
 export {pdConfig} from './pipedream-client';
 import {CollectionError} from './collection-error';
 import {evaluateResource,profiles,suggestResourceFields,type ResourcePolicy} from './resource-control';
+import {nativeProductSettings} from './product-settings';
 import {githubInventoryChecks} from './github-inventory-checks';
 import {githubTarget} from './github';
 import {atStep} from './collection-step';
@@ -81,7 +82,7 @@ function stableId(row:unknown):string|null{
  if(typeof row==='string'||typeof row==='number'&&Number.isSafeInteger(row))return String(row);
  if(!row||typeof row!=='object'||Array.isArray(row))return null;
  const record=row as Record<string,unknown>;
- for(const k of ['id','gid','uuid','key','uid','ID','Id','slug','sys_id','objectId','resourceId','resource_id',...(Object.hasOwn(record,'label')?['value']:[])]){
+ for(const k of ['id','gid','uuid','key','uid','ID','Id','slug',...(Object.hasOwn(record,'label')?['value']:[]),'_id','sys_id','objectId','resourceId','resource_id']){
   const v=record[k];if(typeof v==='string'&&v.trim()&&v.length<=1000||typeof v==='number'&&Number.isSafeInteger(v))return String(v);
  }
  return null;
@@ -109,15 +110,18 @@ export function pdSample(ret:unknown,org:string,recipe:ProductRead,policy?:Polic
    const name=(row as {name?:unknown}).name;
    return typeof name==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,254}$/.test(name)?name:null;
   }
+  if(recipe.app==='google_cloud'&&recipe.action==='list-buckets'&&row&&typeof row==='object'){
+   return stableId((row as {metadata?:unknown}).metadata)??stableId(row);
+  }
   return stableId(row);
  });
  if(ids.some(v=>!v)||new Set(ids).size!==ids.length)throw new CollectionError('INVALID_RESPONSE');
  const keys=(ids as string[]).map(id=>createHmac('sha256',Buffer.from(salt,'hex')).update(JSON.stringify([org,recipe.app,recipe.action,id])).digest('hex'));
- const checks=recipe.app==='github'&&recipe.action==='list-repositories'?{policyChecks:githubInventoryChecks(rows)}:{};
+ const policyChecks=recipe.app==='github'&&recipe.action==='list-repositories'?githubInventoryChecks(rows):nativeProductSettings(recipe.app,recipe.action,rows);
  const mapped=policy&&typeof policy!=='string'?mappedProductChecks(rows,keys,policy):undefined;
  const suggestions=typeof policy==='string'?suggestResourceFields(rows,policy):undefined;
  keys.sort();
- return {keys,digest:sampleHash(keys),count:keys.length,...checks,...(suggestions?{suggestions}:{}),...(mapped?{mapped}:{})};
+ return {keys,digest:sampleHash(keys),count:keys.length,...(policyChecks?{policyChecks}:{}),...(suggestions?{suggestions}:{}),...(mapped?{mapped}:{})};
 }
 
 function mappedProductChecks(rows:unknown[],keys:string[],policy:ResourcePolicy){

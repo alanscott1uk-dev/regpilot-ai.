@@ -118,6 +118,10 @@ async function main() {
         {
           id: 'same-resource',
           settings,
+          only_allow_merge_if_pipeline_succeeds: !changed,
+          only_allow_merge_if_all_discussions_are_resolved: true,
+          iamConfiguration: { uniformBucketLevelAccess: { enabled: !changed }, publicAccessPrevention: 'enforced' },
+          versioning: { enabled: true },
           disabled: false,
           archived: true,
           delete_branch_on_merge: true,
@@ -217,7 +221,13 @@ async function main() {
         const obs = verifiedObservation(r),
           row = byId.get(r.connectorId);
         assert.ok(row && obs);
-        unique.add(row.product.app + '/' + row.product.action);
+        const action = row.product.app + '/' + row.product.action;
+        unique.add(action);
+        const sourceSetting = action === 'gitlab/list-projects' ? 'gitlab-successful-pipeline'
+          : action === 'google_cloud/list-buckets' ? 'gcs-uniform-access' : undefined;
+        if (sourceSetting) {
+          assert.equal(obs.checks.find(c => c.id === sourceSetting)?.status, phase ? 'FAIL' : 'PASS');
+        }
         assert.equal(obs.checks.find((c) => c.id === 'approved-resources').status, 'PASS');
         assert.equal(obs.checks.find((c) => c.id === 'unreviewed-resources').status, 'PASS');
         assert.equal(
