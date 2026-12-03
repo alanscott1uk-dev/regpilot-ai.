@@ -160,7 +160,7 @@ ALTER TABLE "DocumentAttestation" ADD CONSTRAINT "DocumentAttestation_meaning_au
 ALTER TABLE "PolicyEffectivityOperation" ADD CONSTRAINT "PolicyEffectivityOperation_action_check" CHECK ("action" IN ('PREPARE','CHALLENGE','SIGN','CHECK','CANCEL'));
 
 -- Immutable attestation guard. Deletion remains governed by retention/organisation administration.
-CREATE OR REPLACE FUNCTION regpilot_document_attestation_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION regpilot_document_attestation_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
  RAISE EXCEPTION 'Document authorisations are immutable; record a new release or cancellation instead' USING ERRCODE='23514';
 END;
