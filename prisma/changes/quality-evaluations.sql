@@ -172,14 +172,14 @@ ALTER TABLE "EvaluationOperation" ADD CONSTRAINT "EvaluationOperation_actorId_fk
 ALTER TABLE "EvaluationCase" ADD CONSTRAINT "EvaluationCase_state_check" CHECK ("state" IN ('DRAFT','APPROVED','REJECTED','RETIRED') AND "version">0 AND ("state"<>'APPROVED' OR ("reviewedById" IS NOT NULL AND "reviewedById"<>"createdById" AND "reviewedAt" IS NOT NULL)));
 ALTER TABLE "EvaluationRun" ADD CONSTRAINT "EvaluationRun_state_check" CHECK ("status" IN ('PROCESSING','COMPLETED','FAILED') AND "method" IN ('CONTENT','SEMANTIC') AND "attempt" BETWEEN 1 AND 2 AND ("status"<>'COMPLETED' OR ("result" IS NOT NULL AND "resultHash" IS NOT NULL AND "searchRunId" IS NOT NULL AND "finishedAt" IS NOT NULL)));
 ALTER TABLE "EvaluationAnswerReview" ADD CONSTRAINT "EvaluationAnswerReview_method_check" CHECK ("method" IN ('CONTENT_SEARCH','AI'));
-CREATE FUNCTION regpilot_evaluation_case_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+CREATE FUNCTION regpilot_evaluation_case_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN
  IF (NEW."organizationId",NEW."createdById",NEW."requestKey",NEW."requestHash",NEW."specification",NEW."specificationHash",NEW."referenceContext",NEW."referenceHash",NEW."createdAt") IS DISTINCT FROM (OLD."organizationId",OLD."createdById",OLD."requestKey",OLD."requestHash",OLD."specification",OLD."specificationHash",OLD."referenceContext",OLD."referenceHash",OLD."createdAt") THEN RAISE EXCEPTION 'Evaluation reference is immutable; create a replacement'; END IF;
  RETURN NEW;
 END $$;
 CREATE TRIGGER regpilot_evaluation_case_immutable BEFORE UPDATE ON "EvaluationCase" FOR EACH ROW EXECUTE FUNCTION regpilot_evaluation_case_immutable();
-CREATE FUNCTION regpilot_evaluation_answer_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Independent answer assessments are immutable'; END $$;
+CREATE FUNCTION regpilot_evaluation_answer_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN RAISE EXCEPTION 'Independent answer assessments are immutable'; END $$;
 CREATE TRIGGER regpilot_evaluation_answer_immutable BEFORE UPDATE ON "EvaluationAnswerReview" FOR EACH ROW EXECUTE FUNCTION regpilot_evaluation_answer_immutable();
-CREATE FUNCTION regpilot_evaluation_run_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+CREATE FUNCTION regpilot_evaluation_run_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN
  IF (NEW."organizationId",NEW."caseId",NEW."createdById",NEW."requestKey",NEW."requestHash",NEW."searchRequestKey",NEW."retryOfId",NEW."attempt",NEW."method",NEW."context",NEW."contextHash",NEW."createdAt") IS DISTINCT FROM (OLD."organizationId",OLD."caseId",OLD."createdById",OLD."requestKey",OLD."requestHash",OLD."searchRequestKey",OLD."retryOfId",OLD."attempt",OLD."method",OLD."context",OLD."contextHash",OLD."createdAt") OR (OLD."status"<>'PROCESSING' AND NEW IS DISTINCT FROM OLD) THEN RAISE EXCEPTION 'Recorded evaluation context and terminal results are immutable'; END IF;
  RETURN NEW;
 END $$;
