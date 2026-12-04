@@ -18,10 +18,18 @@ export function assessWorkerHealth(status, data, now=Date.now()) {
  const issues=[];
  if(status!==200)issues.push('HTTP_'+status);
  if(data?.ok!==true||!['completed','running'].includes(state))issues.push('STATE_'+state);
- if(!Number.isInteger(capacity)||capacity<1||capacity>8||slots.length!==capacity)issues.push('INVALID_SLOTS');
+ const slotIds=new Set(slots.map(x=>x?.slot));
+ if(!Number.isInteger(capacity)||capacity<1||capacity>8||slots.length!==capacity||
+    slotIds.size!==capacity||slots.some(x=>!Number.isInteger(x?.slot)||x.slot<0||x.slot>=capacity))
+  issues.push('INVALID_SLOTS');
  if(!recent(data?.lastStartedAt,staleMinutes))issues.push('MISSING_OR_STALE_HEARTBEAT');
  if(!recent(data?.lastSuccessfulAt,staleMinutes))issues.push('MISSING_OR_STALE_SUCCESS');
- if(slots.some(x=>!['completed','running'].includes(x?.state)||!Number.isInteger(x?.slot)))issues.push('UNHEALTHY_SLOT');
+ if(slots.some(x=>!['completed','running'].includes(x?.state)))issues.push('UNHEALTHY_SLOT');
+ if(slots.some(x=>!recent(x?.lastStartedAt,staleMinutes)))issues.push('SLOT_HEARTBEAT_STALE');
+ if(slots.some(x=>!recent(x?.lastSuccessfulAt,staleMinutes)))issues.push('SLOT_SUCCESS_STALE');
+ if(!Number.isSafeInteger(data?.attention?.sources)||data.attention.sources<0||
+    !Number.isSafeInteger(data?.attention?.connectors)||data.attention.connectors<0)
+  issues.push('INVALID_ATTENTION');
  if((data?.attention?.sources??0)>0)issues.push('SOURCE_ATTENTION');
  if((data?.attention?.connectors??0)>0)issues.push('CONNECTOR_ATTENTION');
  if((data?.deliveries?.dead??0)>0)issues.push('DEAD_DELIVERIES');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assessWorkerHealth,probeWorkerHealth} from '../scripts/check-worker-health.mjs';
 const now=Date.parse('2026-12-04T12:00:00Z');
-const base={ok:true,state:'completed',capacity:1,slots:[{slot:0,state:'completed'}],
+const base={ok:true,state:'completed',capacity:1,slots:[{slot:0,state:'completed',lastStartedAt:new Date(now-10*60000).toISOString(),lastSuccessfulAt:new Date(now-9*60000).toISOString()}],
  lastStartedAt:new Date(now-10*60000).toISOString(),lastSuccessfulAt:new Date(now-11*60000).toISOString(),
  staleAfterMinutes:90,attention:{sources:0,connectors:0}};
 test('watchdog requires a fresh successful completion for every worker slot',()=>{
@@ -22,4 +22,17 @@ test('read-only health check retries transient 503 without treating it as recove
    async()=>Response.json({...base,ok:false,state:'attention'},{status:503}),async()=>{},()=>now);
  assert.equal(bad.ok,false);assert.ok(bad.issues.includes('HTTP_503'));
  await assert.rejects(()=>probeWorkerHealth('http://insecure.invalid/api/worker/health'));
+});
+
+test('another slot cannot conceal stale, missing or invalid worker completion',()=>{
+ const two={...base,capacity:2,slots:[base.slots[0],{...base.slots[0],slot:1,state:'running'}]};
+ assert.equal(assessWorkerHealth(200,two,now).ok,true);
+ for(const bad of [
+  {...two,slots:[base.slots[0],base.slots[0]]},
+  {...two,slots:[base.slots[0],{...two.slots[1],slot:2}]},
+  {...two,slots:[base.slots[0],{...two.slots[1],lastSuccessfulAt:null}]},
+  {...two,slots:[base.slots[0],{...two.slots[1],lastSuccessfulAt:new Date(now-91*60000).toISOString()}]},
+  {...two,slots:[base.slots[0],{...two.slots[1],lastStartedAt:new Date(now+120000).toISOString()}]},
+  {...two,attention:{}},
+ ])assert.equal(assessWorkerHealth(200,bad,now).ok,false);
 });
