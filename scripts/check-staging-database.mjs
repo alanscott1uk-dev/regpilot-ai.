@@ -46,6 +46,22 @@ try {
   const isolation = await db.$queryRaw`SELECT has_schema_privilege(current_user, 'auth', 'USAGE') AS auth_access,
     has_table_privilege(current_user, 'public.organizations', 'SELECT') AS legacy_access`;
   if (isolation[0].auth_access || isolation[0].legacy_access) throw new Error('Runtime role can read unrelated data');
+  // Legacy Supabase Data API tables have authenticated membership policies;
+  // anon grants are unnecessary even when RLS currently rejects anonymous rows.
+  const legacy = await db.$queryRaw`
+    SELECT c.relname AS name,c.relrowsecurity AS rls,
+      has_table_privilege('anon',c.oid,'SELECT') AS anon_read,
+      has_table_privilege('anon',c.oid,'INSERT') AS anon_insert,
+      has_table_privilege('anon',c.oid,'UPDATE') AS anon_update,
+      has_table_privilege('anon',c.oid,'DELETE') AS anon_delete,
+      has_table_privilege('authenticated',c.oid,'SELECT') AS auth_read
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public'
+      AND c.relname IN ('evidence_upload_intake','organization_compliance_profiles')
+    ORDER BY c.relname`;
+  if(legacy.length!==2||legacy.some(row=>!row.rls||row.anon_read||row.anon_insert||
+    row.anon_update||row.anon_delete||!row.auth_read))
+    throw new Error('Legacy tenant Data API grants must deny anonymous access');
   console.log(`Staging database verified: ${models.length} private tables, RLS and restricted runtime role.`);
 } catch (error) {
   console.error('Staging database preflight failed. Check connectivity, schema and runtime grants.');
