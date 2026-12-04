@@ -3,19 +3,22 @@ on:
   schedule:
     - cron: '23,53 * * * *'
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
+concurrency:
+  group: regpilot-worker-watchdog
+  cancel-in-progress: false
 jobs:
   health:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Check durable worker heartbeat independently
-        run: |
-          python - <<'PY'
-          import json, urllib.request
-          url='https://regpilot-ai-qnx6-git-feature-traceabil-2f0b3f-alanscott1uk-5933.vercel.app/api/worker/health'
-          with urllib.request.urlopen(url,timeout=25) as response:
-              data=json.loads(response.read(8192))
-          assert data.get('ok') is True and data.get('state') in ['completed','running'], 'Worker heartbeat is not healthy'
-          print('Worker heartbeat:',data['state'])
-          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check-worker-health.mjs
+          sparse-checkout-cone-mode: false
+      - name: Independently verify worker slots and successful heartbeat
+        env:
+          REGPILOT_WORKER_HEALTH_URL: ${{ vars.REGPILOT_WORKER_HEALTH_URL }}
+        run: node scripts/check-worker-health.mjs
