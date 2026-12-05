@@ -292,3 +292,24 @@ test('a Scottish wholesaler can trace an England-only medicines instrument to it
  const unrelated=report.items.find(i=>!i.url.includes('legislation.gov.uk'))!;
  assert.throws(()=>validateReport({...report,items:[{...unrelated,asMadeApplication:item.asMadeApplication}]},+now));
 });
+
+test('publisher throttling persists a bounded cooldown even for Retry-After one second',async()=>{
+ const baseline=await collectHorizon(null,fixture().fetch,now);
+ const provider=PUBLISHERS.find(p=>p.id==='mhra')!;
+ const other=fixture();let restricted=0;
+ const throttled=(async(url:any,init:any)=>{
+  const target=new URL(String(url));
+  if(target.origin==='https://www.gov.uk'&&target.searchParams.get('filter_organisations')===provider.slug){
+   restricted++;return new Response(null,{status:429,headers:{'retry-after':'1'}});
+  }
+  return other.fetch(url,init);
+ }) as typeof fetch;
+ const at=new Date(now.getTime()+60_000),failed=await collectHorizon(baseline,throttled,at);
+ const feed=failed.feeds.find(x=>x.id===provider.id)!;
+ assert.equal(feed.state,'unavailable');assert.equal(feed.reason,'RATE_LIMITED');
+ assert.ok(restricted>0);
+ assert.ok(Date.parse(feed.retryAt!)>=at.getTime()+300_000,'persist at least five minutes despite one-second upstream header');
+ const next=fixture(),skipped=await collectHorizon(failed,next.fetch,new Date(at.getTime()+240_000));
+ assert.equal(next.calls.length,runRequests-1,'cooldown must not request throttled publisher early');
+ assert.equal(skipped.feeds.find(x=>x.id===provider.id)!.checkedAt,failed.generatedAt,'a skipped check must not claim a fresh retrieval');
+});

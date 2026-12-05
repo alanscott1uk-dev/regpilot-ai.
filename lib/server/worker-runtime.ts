@@ -155,13 +155,27 @@ async function runClaimedRuntime(claim:Awaited<ReturnType<typeof claimRuntime>>,
 export async function workerHealth(){
  if(!workerEnabled())return {state:'disabled',ok:false,slots:undefined};
  const capacity=workerSlotCount();
- const [runs,success,attention,deliveries]=await Promise.all([
+ const [runs,successes,attention,deliveries]=await Promise.all([
   Promise.all(Array.from({length:capacity},(_,slot)=>db.workerRun.findFirst({where:{slot,invocationKey:{startsWith:'github:'}},orderBy:{startedAt:'desc'},select:{slot:true,state:true,startedAt:true,finishedAt:true,leaseUntil:true}}))),
-  db.workerRun.findFirst({where:{state:'COMPLETED',invocationKey:{startsWith:'github:'}},orderBy:{finishedAt:'desc'},select:{finishedAt:true}}),
+  Promise.all(Array.from({length:capacity},(_,slot)=>db.workerRun.findFirst({
+   where:{slot,state:'COMPLETED',finishedAt:{not:null},invocationKey:{startsWith:'github:'}},
+   orderBy:{finishedAt:'desc'},select:{startedAt:true,finishedAt:true}
+  }))),
   collectionAttention(),integrationDeliveryHealth()
  ]);
  const now=Date.now();
- const slots=runs.map((run,slot)=>({slot,state:!run||now-run.startedAt.getTime()>STALE_MS?'stale':run.state==='RUNNING'?(run.leaseUntil.getTime()>now?'running':'interrupted'):run.state.toLowerCase()}));
+ const validCompletion=(run:{startedAt:Date;finishedAt:Date|null}|null)=>
+  !!run?.finishedAt&&run.finishedAt>=run.startedAt&&run.finishedAt.getTime()<=now+60000;
+ const slots=runs.map((run,slot)=>{
+  const success=successes[slot];
+  const state=!run||now-run.startedAt.getTime()>STALE_MS?'stale':
+   run.startedAt.getTime()>now+60000?'invalid':
+   run.state==='RUNNING'?(run.leaseUntil.getTime()>now?'running':'interrupted'):
+   run.state==='COMPLETED'&&!validCompletion(run)?'invalid':run.state.toLowerCase();
+  return {slot,state,lastStartedAt:run?.startedAt.toISOString()??null,
+   lastSuccessfulAt:validCompletion(success)?success!.finishedAt!.toISOString():null};
+ });
+ const success=successes.filter(s=>validCompletion(s)).sort((a,b)=>b!.finishedAt!.getTime()-a!.finishedAt!.getTime())[0];
  const unhealthy=slots.find(s=>!['completed','running'].includes(s.state));
  const needsAttention=(monitoringEnabled()&&attention.sources>0)||(connectorsEnabled()&&attention.connectors>0)||(outboundIntegrationsEnabled()&&(deliveries.dead>0||!!deliveries.oldestPendingAt&&now-new Date(deliveries.oldestPendingAt).getTime()>STALE_MS));
  const state=unhealthy?.state||(needsAttention?'attention':slots.some(s=>s.state==='running')?'running':'completed');

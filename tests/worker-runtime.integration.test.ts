@@ -155,3 +155,27 @@ test('daily cron records failed idle sweeps, preserves incidents, shares worker 
   for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);
  }
 });
+
+test('operator queue observation detects overdue source work and expired leases without exposing customer data',async()=>{
+ const saved={...process.env},stamp=randomUUID(),now=new Date();
+ Object.assign(process.env,{REGPILOT_MONITORING_ENABLED:'true',REGPILOT_CONNECTORS_ENABLED:'false'});
+ const user=await db.user.create({data:{externalId:stamp,email:stamp+'@example.invalid'}});
+ const org=await db.organization.create({data:{name:'Synthetic queue '+stamp}});
+ const {queueOperationalHealth}=await import('../lib/server/queue-observability');
+ try{
+  const scheduled=await db.watchSchedule.create({data:{organizationId:org.id,configuredById:user.id,sourceId:'synthetic-queue-'+stamp,enabled:true,nextCheckAt:new Date(now.getTime()+3600000)}});
+  const before=await queueOperationalHealth(now);
+  const sources=()=>queueOperationalHealth(now).then(r=>r.queues.find(x=>x.kind==='sources')!);
+  const base=before.queues.find(x=>x.kind==='sources')!;
+  await db.watchSchedule.update({where:{id:scheduled.id},data:{nextCheckAt:new Date(now.getTime()-7200000)}});
+  const overdue=await sources();assert.equal(overdue.ready,base.ready+1);assert.ok(overdue.oldestReadyAgeMs>=7200000);
+  assert.ok(overdue.issues.includes('QUEUE_LATENCY_BREACH'));
+  await db.watchSchedule.update({where:{id:scheduled.id},data:{leaseToken:randomUUID(),leaseUntil:new Date(now.getTime()-600000)}});
+  const expired=await sources();assert.equal(expired.expired,base.expired+1);assert.ok(expired.issues.includes('LEASE_RECOVERY_OVERDUE'));
+  assert.doesNotMatch(JSON.stringify(await queueOperationalHealth(now)),new RegExp(org.id+'|'+stamp+'|synthetic-queue'));
+ }finally{
+  await db.watchSchedule.deleteMany({where:{organizationId:org.id}});
+  await db.organization.delete({where:{id:org.id}});await db.user.delete({where:{id:user.id}});
+  for(const k of Object.keys(process.env))if(!(k in saved))delete process.env[k];Object.assign(process.env,saved);
+ }
+});

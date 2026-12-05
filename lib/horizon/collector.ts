@@ -124,7 +124,16 @@ export async function collectHorizon(previous:unknown,fetcher:typeof fetch=fetch
   for(const item of staged)if(collected.has(item.id)&&collected.get(item.id)!.revision!==item.revision)throw new CollectionError('INCONSISTENT_PUBLICATION');
   for(const item of staged){const existing=collected.get(item.id);if(existing){existing.publisherIds=[...new Set([...existing.publisherIds,publisher.id])];}else collected.set(item.id,item);}
   feeds[index]={id:publisher.id,state:instruments?.limited||total!>retrieved||indexChanged?'limited':'available',checkedAt:generatedAt,total,retrieved,reason:instruments?.limited?'LEGISLATION_INDEX_PARTIAL':indexChanged?'INDEX_CHANGED':total!>retrieved?'RESULT_LIMIT':null,retryAt:null,failureCount:0};
-  }catch(error){const failureCount=Math.min(100,(priorFeed?.failureCount||0)+1),delay=error instanceof CollectionError&&error.code==='RATE_LIMITED'?error.retryAfterSeconds||60:Math.min(21600,900*2**Math.min(5,failureCount-1));
+  }catch(error){
+   const failureCount=Math.min(100,(priorFeed?.failureCount||0)+1);
+   const throttled=error instanceof CollectionError&&error.code==='RATE_LIMITED';
+   // A provider may send Retry-After: 1 even while the shared GitHub runner
+   // continues to be throttled. Preserve that minimum, but introduce a durable
+   // 5m/10m/... exponential cooldown across later scheduled runs. Never lie
+   // about freshness, retry early or treat throttling as a successful check.
+   const throttleBackoff=Math.min(21600,300*2**Math.min(6,failureCount-1));
+   const delay=throttled?Math.max(error.retryAfterSeconds||60,throttleBackoff):
+    Math.min(21600,900*2**Math.min(5,failureCount-1));
    feeds[index]={id:publisher.id,state:'unavailable',checkedAt:generatedAt,total,retrieved:0,reason:error instanceof CollectionError?error.code:'FETCH_OR_IDENTITY_FAILED',retryAt:error instanceof CollectionError&&error.code==='RETRY_REQUIRES_REVIEW'?null:new Date(now.getTime()+delay*1000).toISOString(),failureCount};}finally{metrics.requests+=feedMetrics.requests;metrics.retries+=feedMetrics.retries;}
  }}
  await Promise.all(Array.from({length:3},()=>worker()));

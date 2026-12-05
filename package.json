@@ -59,6 +59,7 @@
       "effect": "3.22.1"
     },
     "deepmerge-ts": "8.0.0",
-    "postcss": "8.5.23"
+    "postcss": "8.5.23",
+    "cross-spawn": "7.1.2"
   }
 }
