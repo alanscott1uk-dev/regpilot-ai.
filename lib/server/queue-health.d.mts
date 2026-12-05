@@ -1,0 +1,11 @@
+export const queueKinds: readonly ['sources','connectors','automations','deliveries'];
+export const DEFAULT_QUEUE_LAG_MS:number;
+export const EXPIRED_LEASE_GRACE_MS:number;
+export type QueueKind=typeof queueKinds[number];
+export type QueueMetrics={ready:number|bigint;scheduled:number|bigint;running:number|bigint;
+ expired:number|bigint;dead:number|bigint;oldestReadyAgeMs:number|bigint;oldestExpiredAgeMs:number|bigint};
+export type QueueObservation=QueueMetrics&{kind:QueueKind};
+export type QueueHealth={ok:boolean;state:'inactive'|'degraded'|'backlog'|'current';observedAt:string;
+ maxLagMs:number;leaseGraceMs:number;queues:Array<{kind:QueueKind;enabled:boolean;
+ state:'disabled'|'degraded'|'backlog'|'current';issues:string[]}&{[K in keyof QueueMetrics]:number}>};
+export function assessQueueHealth(rows:QueueObservation[],enabled:Record<QueueKind,boolean>,now?:Date,maxLagMs?:number):QueueHealth;
