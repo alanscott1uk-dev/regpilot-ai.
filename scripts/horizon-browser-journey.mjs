@@ -18,6 +18,9 @@ export async function horizonJourney(browser,base,viewport,name){
  const now=new Date().toISOString(),session={access_token:'fixture.'+Buffer.from(JSON.stringify({sub:user,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.fixture',refresh_token:'fictional-browser-only',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,token_type:'bearer',user:{id:user,email:'fictional@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:now}};
  await context.addInitScript(value=>localStorage.setItem('sb-auth-fixture-auth-token',JSON.stringify(value)),session);
  const report=horizonFixture(now);
+ Object.assign(report.items[4],{summary:'Fictional grant funding opportunity.'});
+ const previousTime=new Date(Date.parse(now)-60000).toISOString();
+ Object.assign(report.items[5],{observedAt:previousTime,firstSeenAt:previousTime});
  let role='OWNER',writes=0;const payloads=[],decisions=[],watchlists=[],watchWrites=[];
  await context.route('https://auth-fixture.example.invalid/**',route=>route.fulfill({json:{user:session.user}}));
  await context.route('**/api/ai/context',route=>route.fulfill({json:{email:session.user.email,userId:user,organisations:[{id:org,name:'Fictional horizon workspace',role}]}}));
@@ -49,6 +52,21 @@ export async function horizonJourney(browser,base,viewport,name){
   await page.getByText(/Collection reliability · 36 reads/).click();await page.getByRole('link',{name:/Machine-readable collection health/}).waitFor();
   const list=page.getByRole('region',{name:'Publications'});assert.equal(await list.getByRole('article').count(),20);
   await page.getByRole('button',{name:'Show 20 more'}).click();assert.equal(await list.getByRole('article').count(),32);
+  const queue=page.getByRole('region',{name:'Review queue'});
+  await queue.getByRole('button',{name:/Check source/}).click();
+  assert.equal(await list.getByRole('article').count(),1);
+  assert.equal(await list.getByRole('button',{name:'Review publication'}).isEnabled(),false);
+  await queue.getByRole('button',{name:/Opportunities/}).click();
+  assert.equal(await list.getByRole('article').count(),1);
+  await list.getByRole('button',{name:'Review publication'}).click();
+  await list.getByRole('button',{name:'Use suggested checks'}).click();
+  assert.match(await page.getByLabel('Rationale / what needs checking').inputValue(),/eligibility/);
+  assert.equal(await list.getByRole('button',{name:'Create review task'}).isEnabled(),false);
+  assert.equal(writes,0);
+  const [download]=await Promise.all([page.waitForEvent('download'),queue.getByRole('button',{name:/Export filtered brief/}).click()]);
+  const data=JSON.parse(await (await import('node:fs/promises')).readFile(await download.path(),'utf8'));
+  assert.equal(data.records.length,1);assert.equal(data.records[0].url,report.items[4].url);
+  await queue.getByRole('button',{name:/All results/}).click();
   await page.getByLabel('Search',{exact:true}).fill('Fictional publication 00');assert.equal(await list.getByRole('article').count(),1);
   await page.getByRole('button',{name:'Review publication',exact:true}).click();
   const create=page.getByRole('button',{name:'Create review task'});assert.equal(await create.isEnabled(),false);
@@ -71,6 +89,9 @@ export async function horizonJourney(browser,base,viewport,name){
   await shared.getByLabel('Watchlist name').fill('Medicines this week');
   await shared.getByRole('button',{name:'Save new watchlist'}).click();
   await shared.getByText('Shared watchlist saved.').waitFor();
+  await queue.getByLabel('Matches any active watchlist').check();
+  assert.equal(await list.getByRole('article').count(),1);
+  await queue.getByLabel('Matches any active watchlist').uncheck();
   const url=new URL(await shared.getByRole('link',{name:'Link to saved watchlist'}).getAttribute('href'),base);
   assert.equal(url.searchParams.get('organizationId'),org);
   assert.equal(url.searchParams.get('watchlistId'),watchlists[0].id);
@@ -121,7 +142,7 @@ export async function horizonJourney(browser,base,viewport,name){
   await page.goto(url.href,{waitUntil:'domcontentloaded'});
   await shared.getByRole('alert').filter({hasText:'unavailable in this workspace'}).waitFor();
   assert.equal(writes,2);assert.deepEqual(watchWrites.map(row=>row.version),[0,1,2,3]);
-  assert.deepEqual(errors,[]);return {scenario:'horizon-'+name,passed:true,overflowPx:overflow,steps:21,testType:'fictional UI fixture; no live tenant assertion'};
+  assert.deepEqual(errors,[]);return {scenario:'horizon-'+name,passed:true,overflowPx:overflow,steps:26,testType:'fictional UI fixture; no live tenant assertion'};
  }finally{await context.close();}
 }
 

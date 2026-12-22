@@ -57,10 +57,17 @@ export const watchlistMutation = z.discriminatedUnion('action', [
 ]);
 export type WatchlistMutation = z.infer<typeof watchlistMutation>;
 
+type PublicationText=Pick<HorizonItem,'title'|'summary'>;
+// One normalisation per record across all watchlists. Weak keys let old reports expire.
+const searchText=new WeakMap<PublicationText,{rawTitle:string;rawSummary:string;title:string;summary:string}>();
 // Match whole words within one metadata field so short terms such as GMP stay precise.
 export function matchingPhrase(item: Pick<HorizonItem,'title'|'summary'>, phrases: string[]) {
-  const title = ' ' + words(item.title) + ' ';
-  const summary = ' ' + words(item.summary) + ' ';
+  let entry=searchText.get(item);
+  if (!entry||entry.rawTitle!==item.title||entry.rawSummary!==item.summary) {
+    entry={rawTitle:item.title,rawSummary:item.summary,title:' '+words(item.title)+' ',summary:' '+words(item.summary)+' '};
+    searchText.set(item,entry);
+  }
+  const {title,summary}=entry;
   return phrases.find(phrase => title.includes(' '+phrase+' ') || summary.includes(' '+phrase+' '));
 }
 

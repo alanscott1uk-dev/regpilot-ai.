@@ -313,3 +313,100 @@ test('publisher throttling persists a bounded cooldown even for Retry-After one 
  assert.equal(next.calls.length,runRequests-1,'cooldown must not request throttled publisher early');
  assert.equal(skipped.feeds.find(x=>x.id===provider.id)!.checkedAt,failed.generatedAt,'a skipped check must not claim a fresh retrieval');
 });
+
+import {coverage,differences,exportBrief,observationIssue,reviewBoard,reviewContext,reviewLanes,reviewPrompt,snapshotOf} from '../lib/horizon/briefing';
+import {catalogueNote} from '../lib/horizon/text-check';
+import {REGULATORY_SOURCES,officialSourceUrl} from '../lib/regulatory-sources.mjs';
+
+test('reassessment compares saved fields, preserves older evidence gaps and never inherits an assignment',async()=>{
+ const r=await collectHorizon(null,fixture().fetch,now),item=r.items[0];
+ const old={itemId:item.id,revision:'9'.repeat(32),taskId:'prior-task',state:'queued'};
+ const before={...old,snapshot:snapshotOf({...item,title:'Old headline',summary:'Old summary'})};
+ const next=reviewContext([before],[])(item,r.generatedAt);
+ assert.equal(next.decision,undefined);assert.equal(next.prior?.taskId,'prior-task');
+ assert.deepEqual(reviewLanes(next,null),['all','changed','priority']);
+ assert.deepEqual(differences(item,before)?.map(change=>change.label),['Headline','Summary']);
+ assert.equal(differences(item,old),null);
+ const current=reviewContext([before,{...old,revision:item.revision}],[])(item,r.generatedAt);
+ assert.equal(current.prior,undefined);assert.deepEqual(reviewLanes(current,null),['all','assigned']);
+ assert.deepEqual(reviewLanes(next,'Outage'),['all','held']);
+});
+
+test('overlapping lists count a publication once and the brief excludes private fields',async()=>{
+ const r=await collectHorizon(null,fixture().fetch,now);
+ const item={...r.items[0],title:'GMP - grant funding',discovery:'FIRST_SEEN' as const};
+ const filters={...emptyHorizonView,phrases:['gmp'],onlyOpen:true};
+ const list={id:'private-id',name:'private-name',version:1,archived:false,filters};
+ const lists=[list,{...list,id:'second'},{...list,id:'hidden',archived:true},{...list,id:'miss',filters:{...filters,phrases:['gmpx']}}];
+ const before={itemId:item.id,revision:'0'.repeat(32),taskId:'private-task',state:'queued',notes:'private-information'};
+ const signals=reviewContext([before],lists)(item,r.generatedAt);
+ assert.equal(signals.matches.length,2);assert.equal(signals.opportunity,'grant funding');
+ assert.match(reviewPrompt(item,signals),/eligibility/);
+ const row={item,signals,issue:null};
+ assert.deepEqual(reviewBoard([row],'leads',true).counts,{all:1,priority:1,changed:1,assigned:0,leads:1,held:0});
+ const exported=exportBrief(r,[row],true);
+ assert.equal(exported.records[0].matchingLists,2);assert.doesNotMatch(JSON.stringify(exported),/private-/);
+ const closed=reviewContext([{...before,revision:item.revision}],lists)(item,r.generatedAt);
+ assert.equal(closed.matches.length,0);assert.deepEqual(reviewLanes(closed,null),['all','assigned']);
+ assert.equal(reviewContext([],[])({...item,title:'Grant fundingXYZ'},r.generatedAt).opportunity,undefined);
+});
+
+test('a current index cannot renew an old observation and an outage on a second feed does not block a confirmed record',async()=>{
+ const report=await collectHorizon(null,fixture().fetch,now),item=report.items[0];
+ const earlier=new Date(+now-1000).toISOString();
+ assert.match(observationIssue({...item,observedAt:earlier},report,'current')!,/Retained/);
+ const source=report.feeds.find(f=>f.id===item.publisherIds[0])!;
+ source.checkedAt=earlier;
+ assert.match(observationIssue(item,report,'current')!,/No publisher/);
+ source.state='unavailable';
+ const other=report.feeds.find(f=>f!==source)!;
+ const confirmed={...item,publisherIds:[source.id,other.id]};
+ assert.equal(observationIssue(confirmed,report,'degraded'),null);
+ for(const state of ['unavailable','stale'])assert.ok(observationIssue(confirmed,report,state));
+});
+
+test('published intervals and live expiry use elapsed time, even for retained and legacy data',async()=>{
+ const report=await collectHorizon(null,fixture().fetch,now);
+ const history=[1,5,8].map(hours=>({generatedAt:new Date(+now-hours*3600000).toISOString(),publications:1,available:12,unavailable:0,limited:0,runId:null}));
+ report.pipeline!.history=history;
+ const health=coverage(report,+now+10800001);
+ assert.equal(health.state,'stale');assert.equal(health.longestGapMinutes,240);assert.equal(health.gapsOverThreeHours,1);
+ assert.equal(health.textCheck,null);assert.equal(health.ageMinutes,180);
+ assert.equal(coverage({...report,feeds:report.feeds.slice(0,12)},+now).absent.length,PUBLISHERS.length-12);
+});
+
+test('a partial text check survives v1 parsing, rejects inconsistent evidence and never exposes provider diagnostics',async()=>{
+ const commit='a'.repeat(40),runId='422',report=await collectHorizon(null,fixture().fetch,now,{codeCommit:commit,runId});
+ const checkedAt=now.toISOString();
+ const results=REGULATORY_SOURCES.map(s=>({id:s.id,url:officialSourceUrl(s),checkedAt:s.refreshMode==='manual'?null:checkedAt,
+  state:s.refreshMode==='manual'?'manual-refresh':'text-retrieved',textHash:s.refreshMode==='manual'?null:'c'.repeat(64),characters:s.refreshMode==='manual'?0:120}));
+ const automatic=results.filter(r=>r.state==='text-retrieved');
+ Object.assign(automatic[0],{state:'unavailable',characters:0,textHash:null,reason:'sensitive-diagnostic'});
+ const probe={commit,runId,checkedAt,format:'regpilot-official-source-probe-v1',total:results.length,results,
+  automatic:automatic.length,textRetrieved:automatic.length-1,unavailable:1,manualRefresh:results.length-automatic.length};
+ const note=catalogueNote(probe,report)!;
+ assert.ok(note.includes(automatic[0].id));assert.doesNotMatch(note,/sensitive/);
+ report.limitations.push(note);
+ assert.equal(coverage(validateReport(report,+now),+now).textCheck,note);
+ for(const change of [{runId:'0'},{commit:'b'.repeat(40)},{checkedAt:new Date(+now-720001).toISOString()},{unavailable:0},{results:results.slice(1)}]){
+   assert.equal(catalogueNote({...probe,...change},report),null);
+ }
+ automatic[1].textHash='bogus';assert.equal(catalogueNote(probe,report),null);
+});
+
+test('open work separates expired targets from the next week and shows evidence gaps independently',async()=>{
+ const {workSummary}=await import('../lib/horizon/briefing');
+ const rows=['2026-11-11','2026-11-12','2026-11-19','2026-11-20'].map((dueDate,i)=>({
+  id:String(i),ownerName:'example',title:'Fictional review',status:'OPEN',dueDate,sourceChecked:i!==0,approvedFiles:i<2?0:1
+ }));
+ const groups=workSummary(rows,+now);
+ assert.deepEqual(groups.overdue,[rows[0]]);assert.deepEqual(groups.dueSoon,rows.slice(1,3));
+ assert.deepEqual(groups.unchecked,[rows[0]]);assert.deepEqual(groups.withoutFiles,rows.slice(0,2));
+});
+
+test('normalised search handles both mutation and separate fields without crossing boundaries',()=>{
+ const row={title:'ＧＭＰ',summary:'release'};
+ assert.equal(matchingPhrase(row,['gmp release','gmp']),'gmp');
+ row.title='GMPX';assert.equal(matchingPhrase(row,['gmp']),undefined);
+ row.summary='GMP';assert.equal(matchingPhrase(row,['gmp']),'gmp');
+});

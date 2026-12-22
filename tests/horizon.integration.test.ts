@@ -20,6 +20,12 @@ test('horizon review is tenant-scoped, assigned, revision-bound, idempotent and 
   await assert.rejects(()=>triageHorizon(ctx,{...input,ownerId:users[1].id},async()=>report),(e:any)=>e.status===409);
   await assert.rejects(()=>triageHorizon(ctx,{...input,revision:'c'.repeat(32)},async()=>report),(e:any)=>e.status===409);
   await assert.rejects(()=>triageHorizon(ctx,input,async()=>({...report,generatedAt:new Date(Date.now()-13*3600000).toISOString(),items:[]})),(e:any)=>!!e);
+  const later=new Date(Date.parse(date)+1000).toISOString();
+  const retained={...report,generatedAt:later,feeds:report.feeds.map(f=>({...f,checkedAt:later}))};
+  for(const action of ['queue','dismiss']){
+   await assert.rejects(()=>triageHorizon(ctx,{...input,action},async()=>retained),(e:any)=>e.status===409&&/Retained/.test(e.message));
+  }
+  assert.equal(await db.obligation.count({where:{organizationId:ctx.organizationId}}),0);
   const watch={action:'save',id:randomUUID(),version:0,name:'Medicines queue',filters:{...emptyHorizonView,publisher:'mhra',phrases:['gmp']}};
   await changeHorizonWatchlist(ctx,watch);
   const triageFrom=(version:number,id=watch.id)=>triageHorizon(ctx,{...input,watchlist:{id,version}},async()=>report);
@@ -31,9 +37,18 @@ test('horizon review is tenant-scoped, assigned, revision-bound, idempotent and 
   assert.equal(results[0].taskId,results[1].taskId);assert.equal(results.filter(r=>r.reused).length,1);
   const task=await db.obligation.findUniqueOrThrow({where:{id:results[0].taskId!}});assert.equal(task.assigneeId,ctx.userId);assert.equal(task.status,'OPEN');assert.equal(task.sourceCheckedAt,null);assert.match(task.notes,/not a verified legal obligation/);
   assert.match(task.notes,/Medicines queue \(version 2\) · Matched “fictional horizon”/);
+  const outstanding=await horizonWorkspace(ctx);
+  assert.equal(outstanding.openReviews.length,1);
+  assert.equal(outstanding.openReviews[0].id,task.id);
+  assert.equal(outstanding.openReviews[0].sourceChecked,false);
+  assert.equal(outstanding.openReviews[0].approvedFiles,0);
+  assert.equal((await horizonWorkspace(other)).openReviews.length,0);
+  await db.obligation.update({where:{id:task.id},data:{status:'COMPLETE'}});
+  assert.equal((await horizonWorkspace(ctx)).openReviews.length,0);
   await changeHorizonWatchlist(ctx,{action:'archive',id:watch.id,version:2});
   assert.equal((await triageFrom(2)).reused,true);
   const forensic=await db.auditEvent.findFirstOrThrow({where:{organizationId:ctx.organizationId,action:'horizon.review_queued'}});
+  assert.equal((forensic.details as any).snapshot.title,report.items[0].title);
   assert.deepEqual((forensic.details as any).watchlist,{id:watch.id,name:watch.name,version:2,filters:updated.filters,matchedPhrase:'fictional horizon'});
   assert.equal((await horizonWorkspace(other)).decisions.length,0);assert.equal((await horizonWorkspace(ctx)).decisions.length,1);
   await assert.rejects(()=>triageHorizon(ctx,{...input,action:'dismiss'},async()=>report),(e:any)=>e.status===409);
