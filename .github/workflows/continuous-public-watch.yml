@@ -16,11 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      REGPILOT_VERIFIED_CODE_SHA: 54f4836f3fd13fbddb7cd8284bc3774d8d920bf5
+      REGPILOT_VERIFIED_CODE_SHA: c798e0c50dbb7165783ae1cc5c0ce5c4e29c7b44
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 54f4836f3fd13fbddb7cd8284bc3774d8d920bf5
+          ref: c798e0c50dbb7165783ae1cc5c0ce5c4e29c7b44
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -36,7 +36,8 @@ jobs:
         run: node --import tsx scripts/verify-regulatory-sources.mjs
       - name: Discover newly published and updated official material
         if: ${{ !cancelled() }}
-        run: node --import tsx scripts/collect-horizon.mjs
+        # Remove the compatibility switch only after all readers and rollback builds support 21 feeds.
+        run: node --import tsx scripts/collect-horizon.mjs --legacy-12
       - name: Verify real GitHub API contract with repository-scoped credentials
         if: ${{ !cancelled() }}
         env:
@@ -73,11 +74,11 @@ jobs:
     permissions:
       contents: write
     env:
-      REGPILOT_VERIFIED_CODE_SHA: 54f4836f3fd13fbddb7cd8284bc3774d8d920bf5
+      REGPILOT_VERIFIED_CODE_SHA: c798e0c50dbb7165783ae1cc5c0ce5c4e29c7b44
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 54f4836f3fd13fbddb7cd8284bc3774d8d920bf5
+          ref: c798e0c50dbb7165783ae1cc5c0ce5c4e29c7b44
           persist-credentials: false
           sparse-checkout: scripts/publish-horizon.py
           sparse-checkout-cone-mode: false
