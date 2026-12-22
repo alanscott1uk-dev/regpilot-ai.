@@ -62,15 +62,21 @@ async function readSearchPage(
   }
  }
 }
-export async function collectHorizon(previous:unknown,fetcher:typeof fetch=fetch,now=new Date(),provenance:{codeCommit:string|null;runId:string|null}={codeCommit:null,runId:null}):Promise<HorizonReport>{
+export async function collectHorizon(previous:unknown,fetcher:typeof fetch=fetch,now=new Date(),provenance:{codeCommit:string|null;runId:string|null}={codeCommit:null,runId:null},generation:'full'|'legacy-12'='full'):Promise<HorizonReport>{
  const started=Date.now(),metrics={requests:0,retries:0};
  const generatedAt=now.toISOString(),windowStart=new Date(now.getTime()-30*86400000).toISOString();let old:HorizonReport|null=null;
  try{old=validateReport(previous,now.getTime());}catch{}
+ // Keep the publishing job compatible with the deployed strict twelve-publisher reader.
+ // Never shrink an expanded stream or present a mixed-generation history as twelve feeds.
+ const legacy=generation==='legacy-12';
+ const publishers=legacy?PUBLISHERS.slice(0,12):PUBLISHERS;
+ if(legacy&&old&&(old.feeds.length!==12||old.pipeline?.history.some(h=>h.available+h.limited+h.unavailable!==12)))
+  throw Error('Expanded feed already present. Refusing to downgrade.');
  const prior=new Map((old?.items||[]).filter(i=>Date.parse(i.updatedAt)>=Date.parse(windowStart)).map(i=>[i.id,i]));
- const collected=new Map<string,HorizonItem>(),feeds:HorizonReport['feeds']=new Array(PUBLISHERS.length);let cursor=0;
+ const collected=new Map<string,HorizonItem>(),feeds:HorizonReport['feeds']=new Array(publishers.length);let cursor=0;
  const legislationMetrics={requests:0,retries:0};
  let legislation:ReturnType<typeof instrumentWindow>|undefined;
- async function worker(){while(cursor<PUBLISHERS.length){const index=cursor++,publisher=PUBLISHERS[index];let total:number|null=null,retrieved=0,indexChanged=false;const staged:HorizonItem[]=[];const seen=new Set<string>();
+ async function worker(){while(cursor<publishers.length){const index=cursor++,publisher=publishers[index];let total:number|null=null,retrieved=0,indexChanged=false;const staged:HorizonItem[]=[];const seen=new Set<string>();
   const openEvents=new Map<string,{item:HorizonItem;revisions:string[]}>();
   const priorFeed=old?.feeds.find(f=>f.id===publisher.id);
   if(priorFeed?.state==='unavailable'&&(priorFeed.reason==='RETRY_REQUIRES_REVIEW'||priorFeed.retryAt&&Date.parse(priorFeed.retryAt)>now.getTime())){feeds[index]={...priorFeed,retrieved:0};continue;}
@@ -148,10 +154,10 @@ export async function collectHorizon(previous:unknown,fetcher:typeof fetch=fetch
  const previousHistory=old?[summarize(old),...(old.pipeline?.history||[])]:[];
  const history=[...new Map(previousHistory.filter(h=>h.generatedAt!==generatedAt).map(h=>[h.generatedAt,h])).values()].sort((a,b)=>b.generatedAt.localeCompare(a.generatedAt)).slice(0,48);
  return validateReport({pipeline:{cadenceMinutes:60,durationMs:Date.now()-started,...metrics,retentionLimited:collected.size>items.length,history},format:'regpilot-horizon-v1',generatedAt,windowStart,...provenance,previousAvailable:!!old,feeds,items,limitations:[
-  'Discovery metadata from selected GOV.UK publishers, four UK legislative instrument series US FDA drug enforcement reports and EMA human medicine shortage notices over the last 30 days. Review the jurisdiction of each source.',
+  legacy?'Discovery metadata from twelve selected GOV.UK publishers over the last 30 days. Check the jurisdiction of each publication.':'Discovery metadata from selected GOV.UK publishers, four UK legislative instrument series, US FDA drug enforcement reports and EMA human medicine shortage notices over the last 30 days. Review the jurisdiction of each source.',
   'Each publisher is bounded to 2,000 results per run and the retained feed to 10,000 records or 4 MB, whichever is reached first. Limits and unavailable feeds are explicit; older items keep their original observation time.',
   'Publication timestamps and metadata changes are not legal effective dates or proof of changed obligations. Applicability and jurisdiction require review.',
   'Publisher/activity matching and category priority are transparent sorting aids, not legal assessments. Full text, linked attachments and independently reviewed requirements are handled separately.',
-  'GOV.UK records contain public sector information licensed under the Open Government Licence v3.0. UK instruments are indexed by publication date. Their series alone does not establish territorial extent. US drug recall data is supplied by openFDA. EMA publishes the EU shortage status. UK availability requires a separate assessment.'
+  legacy?'GOV.UK records contain public sector information licensed under the Open Government Licence v3.0.':'GOV.UK records contain public sector information licensed under the Open Government Licence v3.0. UK instruments are indexed by publication date. Their series alone does not establish territorial extent. US drug recall data is supplied by openFDA. EMA publishes the EU shortage status. UK availability requires a separate assessment.'
  ]},now.getTime());
 }

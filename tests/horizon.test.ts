@@ -444,3 +444,17 @@ test('sparse, new and inconsistent histories withhold forecasts without hiding c
  }
  assert.equal(scenario(capacitySummary([row],t),0).weeks[0].shortfall,1);
 });
+
+test('a staged twelve-publisher stream retains historical counts until expanded readers are active',async()=>{
+ const f=fixture(),code={codeCommit:'a'.repeat(40),runId:'10'};
+ const a=await collectHorizon(null,f.fetch,now,code,'legacy-12');
+ assert.equal(a.feeds.length,12);assert.equal(f.calls.length,12);
+ assert.equal(a.items.length,12);assert.doesNotMatch(a.limitations.join(' '),/FDA|EMA/);
+ const later=new Date(+now+60000);
+ const b=await collectHorizon(a,fixture().fetch,later,code,'legacy-12');
+ assert.equal(b.pipeline?.history[0].available,12);
+ assert.ok(b.items.every(i=>i.discovery==='UNCHANGED'));
+ const c=await collectHorizon(b,fixture().fetch,new Date(+later+60000),code);
+ assert.equal(c.feeds.length,PUBLISHERS.length);assert.equal(c.pipeline?.history.length,2);
+ await assert.rejects(()=>collectHorizon(c,fixture().fetch,new Date(+later+120000),code,'legacy-12'),/downgrade/);
+});

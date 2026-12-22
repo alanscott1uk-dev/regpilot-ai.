@@ -2,7 +2,7 @@
 import {mkdir,writeFile,readFile,stat} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {compareProbeHistory} from "../lib/regulatory/probe-history.mjs";
-import {REGULATORY_SOURCES,officialSourceUrl} from "../lib/regulatory-sources.mjs";
+import {REGULATORY_SOURCES,officialSourceUrl,publicationIsWithdrawn} from "../lib/regulatory-sources.mjs";
 import * as sourceModule from "../lib/server/ai-sources.ts";
 const loadPublication=sourceModule.loadPublication||sourceModule.default?.loadPublication;
 if(typeof loadPublication!=="function")throw Error("Official publication loader unavailable");
@@ -19,9 +19,12 @@ async function worker(){
    continue;
   }
   try{
-   const doc=await loadPublication(source);
+   const doc=await loadPublication(source,details=>{
+    record.detailsHash=createHash("sha256").update(JSON.stringify(details)).digest("hex");
+   });
    if(doc.id!==source.id||typeof doc.text!=="string"||doc.text.length<80||!doc.url.startsWith("https://"))
     throw Error("Publication identity, URL or body was not verified");
+   record.captureMethod=record.detailsHash?'content-api':'published-html';
    record.state="text-retrieved";
    record.textHash=createHash("sha256").update(doc.text).digest("hex");
    record.characters=doc.text.length;
@@ -42,7 +45,7 @@ async function worker(){
       const r=await fetch("https://www.gov.uk/api/content"+source.path,{method:"GET",redirect:"error",signal:AbortSignal.timeout(7000)});
       const body=r.ok?await r.json():null;
       record.govApiDiagnostics={status:r.status,basePath:typeof body?.base_path==="string"?body.base_path.slice(0,170):null,
-        kind:typeof body?.document_type==="string"?body.document_type:null,withdrawn:!!body?.withdrawn_notice,withdrawalKeys:body?.withdrawn_notice&&typeof body.withdrawn_notice==="object"?Object.keys(body.withdrawn_notice).slice(0,8):null,withdrawnAt:typeof body?.withdrawn_notice?.withdrawn_at==="string"?body.withdrawn_notice.withdrawn_at.slice(0,32):null,
+        kind:typeof body?.document_type==="string"?body.document_type:null,withdrawn:publicationIsWithdrawn(body),withdrawalKeys:body?.withdrawn_notice&&typeof body.withdrawn_notice==="object"?Object.keys(body.withdrawn_notice).slice(0,8):null,withdrawnAt:typeof body?.withdrawn_notice?.withdrawn_at==="string"?body.withdrawn_notice.withdrawn_at.slice(0,32):null,
         titleMatch:typeof body?.title==="string"?body.title.toLowerCase().includes(source.title.toLowerCase()):null};
     }catch{record.govApiDiagnostics={status:"failed"};}
    }
@@ -67,6 +70,8 @@ const {history,comparison}=compareProbeHistory(results,previous,checkedAt);
 await writeFile("artifacts/source-history.json",JSON.stringify(history,null,2)+"\n",{mode:0o600});
 await writeFile("artifacts/source-changes.json",JSON.stringify(comparison,null,2)+"\n",{mode:0o600});
 console.log("Compared with last good captures:",comparison.counts);
+const uncertain=comparison.changes.filter(r=>r.state==='CAPTURE_CHANGED'||r.state==='DETAILS_CHANGED');
+if(uncertain.length)console.log('Inspect capture format or publisher fields before inferring content changes:',uncertain.map(x=>x.id));
 
 console.log("Official source probe:",success,"text bodies retrieved,",unavailableCount,"unavailable of",automatic,"automatic sources;",manual.length,"manual refresh");
 console.log("Unavailable source diagnostics:",results.filter(x=>x.state==="unavailable").map(x=>({id:x.id,agency:x.agency,reason:x.reasonCode||x.reason,httpStatus:x.httpStatus||null})));
@@ -79,6 +84,7 @@ if(process.env.GITHUB_STEP_SUMMARY){
   "**"+success+"/"+automatic+"** automatic publication texts retrieved on "+checkedAt+". Catalogue size: "+total+".",
   ...manual.map(row=>"Manual refresh: ["+row.agency+" · "+row.id+"]("+row.url+")."),
   "Comparison counts: "+JSON.stringify(comparison.counts)+".",
+  ...uncertain.map(x=>"Review publisher representation for "+x.id+" ("+x.state+")."),
  ];
  if(unavailable.length){
   lines.push("","### Publications requiring review","","| Official publication | Retrieval result |","| --- | --- |");

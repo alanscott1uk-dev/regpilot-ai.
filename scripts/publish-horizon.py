@@ -107,6 +107,8 @@ def main():
         sha=request(endpoint+'?ref='+BRANCH)['sha']
         previous=request(endpoint+'?ref='+BRANCH,raw=True)
         assert isinstance(previous.get('generatedAt'),str)
+        if len(previous['feeds'])>len(data['feeds']):
+            raise RuntimeError('Refusing to publish a narrower feed over an expanded generation')
         if previous['generatedAt']>=data['generatedAt']:
             print('Skipped older or duplicate public horizon publication');return
     except urllib.error.HTTPError as e:

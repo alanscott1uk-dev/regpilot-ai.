@@ -29,3 +29,24 @@ class HorizonPublication(unittest.TestCase):
                 publisher['validate'](report(ids, [{**notice, **changes}]))
         with self.assertRaises(AssertionError):
             publisher['validate'](report(ids - {'mhra'}, [notice]))
+
+    def test_text_watch_is_independent_of_metadata(self):
+        watchdog = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts' / 'check-horizon-health.py'))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        prefix = 'Catalogue text check · '
+        def sample(codes, text, age=0):
+            when = (now - datetime.timedelta(seconds=age)).isoformat()
+            return {'generatedAt': when, 'runId': '8', 'codeCommit': 'e'*40, 'pipeline': {'requests': 1},
+                    'limitations': [prefix+text, '|'.join(['Catalogue coverage v1', when, '8', 'e'*40, watchdog['MANIFEST'], codes])]}
+        health = watchdog['text_health']
+        modes = watchdog['MODES']
+        message = '48 of 48 automatic texts retrieved · 3 manual.'
+        full = sample(modes, message)
+        self.assertEqual(health(full), 'current')
+        self.assertEqual(health({**full, 'runId':'9'}), 'unknown')
+        self.assertEqual(health({**full, 'limitations':[]}), 'unknown')
+        self.assertEqual(health(sample('D'+modes[1:], '47 of 48 automatic texts retrieved · 3 manual.')), 'partial')
+        self.assertEqual(health(sample('X'+modes[1:], message)), 'unknown')
+        self.assertEqual(health(sample(modes, message, 10801)), 'stale')
+
+        self.assertEqual(health(sample('T', '1 of 1 automatic texts retrieved · 0 manual.')), 'unknown')

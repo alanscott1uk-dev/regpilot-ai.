@@ -110,3 +110,23 @@ test('both NHS SPS references remain at the publisher, including when a caller s
   await assert.rejects(loadOfficialWeb({...source,refreshMode:undefined},async()=>{throw Error('Unexpected publisher access')}),{reasonCode:'MANUAL_REFRESH'});
  }
 });
+
+test('official JSON reads retry temporary failures, respect long waits and never treat denied responses as a document',async()=>{
+ const {readGovContent}=await import('../lib/server/ai-sources');
+ const path='/data-protection-your-business';
+ let attempts=0;
+ const result=await readGovContent(path,async(url,options)=>{
+  assert.equal(url,'https://www.gov.uk/api/content'+path);
+  assert.equal(options?.redirect,'error');
+  if(++attempts===1)throw Error('Temporary disconnect');
+  if(attempts===2)return new Response(null,{status:503});
+  return Response.json({verified:'sample'});
+ });
+ assert.equal(result.verified,'sample');assert.equal(attempts,3);
+ attempts=0;
+ await assert.rejects(()=>readGovContent(path,async()=>{attempts++;return new Response(null,{status:403});}),{httpStatus:403});
+ assert.equal(attempts,1);
+ await assert.rejects(()=>readGovContent(path,async()=>{attempts++;return new Response(null,{status:429,headers:{'Retry-After':'120'}});}),{code:'RATE_LIMITED'});
+ assert.equal(attempts,2);
+ await assert.rejects(()=>readGovContent('//external.invalid/path',async()=>assert.fail('Unapproved origin')),{reasonCode:'INVALID_PATH'});
+});

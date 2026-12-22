@@ -14,5 +14,5 @@ export default function WorkDesk(){
        <option value="" disabled>Choose a workspace</option>{ctx.organisations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}
      </select></label>:<a href="/team/setup">Set up a workspace</a>}
  </main>;
- return <Desk key={ctx.revision} org={ctx.organizationId} user={ctx.userId} orgs={ctx.organisations} switchOrg={ctx.chooseOrganization} request={ctx.request} requestResponse={ctx.requestResponse} capture={ctx.capture}/>;
+ return <Desk startWithDay key={ctx.revision} org={ctx.organizationId} user={ctx.userId} orgs={ctx.organisations} switchOrg={ctx.chooseOrganization} request={ctx.request} requestResponse={ctx.requestResponse} capture={ctx.capture}/>;
 }

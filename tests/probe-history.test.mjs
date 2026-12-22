@@ -27,3 +27,16 @@ test('manual refresh preserves the last retrieved bytes and date without recordi
  assert.equal(manual.comparison.counts.UNAVAILABLE,0);
  assert.equal(manual.comparison.changes[0].currentHash,null);
 });
+
+test('publication format switches and changes beyond bounded excerpts are distinct from text changes',()=>{
+ const api={...row,captureMethod:'content-api',detailsHash:'b'.repeat(64)};
+ const a=compareProbeHistory([api],null,when);
+ const missed=compareProbeHistory([{...api,state:'unavailable',textHash:null}],a.history,later);
+ const b=compareProbeHistory([{...api,detailsHash:'c'.repeat(64)}],missed.history,'2026-11-13T01:00:00Z');
+ assert.equal(b.comparison.counts.DETAILS_CHANGED,1);
+ assert.equal(b.comparison.changes[0].recoveredAfterOutage,true);
+ const different=compareProbeHistory([{...row,captureMethod:'published-html',textHash:'f'.repeat(64)}],a.history,later);
+ assert.equal(different.comparison.counts.CAPTURE_CHANGED,1);
+ assert.equal(different.comparison.counts.CONTENT_CHANGED,0);
+ assert.equal(compareProbeHistory([api],a.history,later).comparison.counts.UNCHANGED,1);
+});

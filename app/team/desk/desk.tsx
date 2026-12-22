@@ -8,6 +8,7 @@ import {DocumentReader} from '../evidence/document-reader';
 import {CompletionPanel} from '../work/completion-panel';
 import {TaskProgress} from '../work/task-progress';
 import {searchTools,toolGroups} from '../../components/workspace-tools';
+import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
 import type {OfficeItem} from '../../../lib/desk-microsoft';
 import css from './desk.module.css';
@@ -16,7 +17,7 @@ type Serial<T>=T extends Date?string:T extends Array<infer U>?Serial<U>[]:T exte
 type Inbox=Serial<Awaited<ReturnType<typeof workInbox>>>;
 type Detail=Serial<Awaited<ReturnType<typeof workTask>>>;
 type Plan=Serial<Awaited<ReturnType<typeof planWork>>>;
-type Props={org:string;user:string;orgs:{id:string;name:string;role:string}[];switchOrg:(id:string)=>void;
+type Props={startWithDay?:boolean;org:string;user:string;orgs:{id:string;name:string;role:string}[];switchOrg:(id:string)=>void;
  requestResponse?:(path:string,options?:RequestInit)=>Promise<Response>;capture?:()=>()=>boolean;
  request:(path:string,options?:RequestInit)=>Promise<any>};
 const format=(s:string)=>new Date(s).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'});
@@ -36,15 +37,16 @@ const paths:Record<string,string>={
 };
 function Icon({name}:{name:string}){return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>}
 
-export default function Desk({org,user,orgs,switchOrg,request,requestResponse,capture}:Props){
+export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request,requestResponse,capture}:Props){
  const href=(path:string,values:Record<string,string>={})=>workspaceHref(path,org,values);
  const [folder,setFolder]=useState<Folder>('open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
  const [day,setDay]=useState(''),[sort,setSort]=useState('recent'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[q,setQ]=useState('');
  const [flags,setFlags]=useState<string[]>([]),flagKey='regpilot:desk:'+user+':'+org;
  const [selected,select]=useState(''),[serial,reload]=useState(0),[notice,tell]=useState(''),[failure,fail]=useState('');
- const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>('list');
+ const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>(startWithDay?'read':'list');
  const [creating,compose]=useState(false),[tools,launch]=useState(false),[find,filterTools]=useState('');
- const [service,changeService]=useState<Service|null>(null);
+ const [service,changeService]=useState<Service|'morning'|null>(startWithDay?'morning':null);
+ const [linked,link]=useState(''),[generation,restart]=useState(0);
  const [officeKey,markOffice]=useState(''),[existing,existingId]=useState('');
  const [draft,edit]=useState({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});
  const [list,setList]=useState<{key:string;data:Inbox}|null>(null),[detail,setDetail]=useState<{key:string;data:Detail}|null>(null);
@@ -61,7 +63,7 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
  if(folder==='gaps'||folder==='horizon')params.set('queue',folder);
  const endpoint='/api/workspace/work?'+params,listKey=serial+endpoint;
  const data=list?.key===listKey?list.data:null;
- const id=data?.items.find(t=>t.id===selected)?.id||data?.items[0]?.id||'';
+ const id=linked||data?.items.find(t=>t.id===selected)?.id||data?.items[0]?.id||'';
  const detailKey=org+':'+id+':'+serial;
  const current=!readError&&detail?.key===detailKey?detail.data:null;
  const task=current?.task;
@@ -99,7 +101,7 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
  },[]);
  function go(next:Folder,date=''){
   if(busy)return;
-  compose(false);changeService(null);launch(false);setFolder(next);setDay(date);if(next==='calendar')setMonth(date.slice(0,7));select('');setPage(1);setSearch('');setQ('');show('list');fail('');tell('');
+  link('');compose(false);changeService(null);launch(false);setFolder(next);setDay(date);if(next==='calendar')setMonth(date.slice(0,7));select('');setPage(1);setSearch('');setQ('');show('list');fail('');tell('');
  }
  function flag(value:string){
    if(!flags.includes(value)&&flags.length>=100){fail('Remove a flag before adding another. This device can keep 100 flags per workspace.');return;}
@@ -137,14 +139,14 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
      existingId(result.id);tell('Already imported. The original task has been kept.');
      edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});compose(false);return;
     }
-    setFolder('open');setSearch('');setQ('');setSort('recent');setPage(1);select(result.id);
+    link('');setFolder('open');setSearch('');setQ('');setSort('recent');setPage(1);select(result.id);
     compose(false);edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});show('read');
    }
    tell(({create:'Task created.',start:'Task started.',apply:'Changes saved.',file:'File received. Check its scan and review status.'} as Record<string,string>)[operation]);
    refresh();
   }catch(e){fail(message(e)+' Check the saved record before retrying.');}finally{end();}
  }
- function openService(next:Service){
+ function openService(next:Service|'morning'){
   changeService(next);compose(false);launch(false);show('read');tell('');fail('');
  }
  function importItem(item:OfficeItem){
@@ -160,23 +162,23 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
  const title=folder==='calendar'?format(day||today):folders[folder];
  const source=task?safeWorkSource(task.sourceUrl):null;
  const references=task?researchLinks(task.title+'\n'+(task.notes||'')):[];
- function pick(value:string){if(busy)return;select(value);show('read');compose(false);changeService(null);launch(false);fail('');tell('');}
+ function pick(value:string){if(busy)return;link('');select(value);show('read');compose(false);changeService(null);launch(false);fail('');tell('');}
  return <div className={css.desk} data-pane={mobile}>
   <header className={css.top}>
    <button type="button" onClick={()=>{changeService(null);launch(true);compose(false);show('read');}} disabled={busy} aria-label="All workspace tools"><Icon name="tools"/></button>
    <b>RegPilot <span>Desk</span></b>
-   <form role="search" onSubmit={e=>{e.preventDefault();if(!busy){setQ(search.trim());setPage(1);select('');show('list');changeService(null);launch(false);compose(false);}}}>
+   <form role="search" onSubmit={e=>{e.preventDefault();if(!busy){link('');setQ(search.trim());setPage(1);select('');show('list');changeService(null);launch(false);compose(false);}}}>
     <button type="submit" aria-label="Search folder"><Icon name="search"/></button>
     <input ref={searchRef} type="search" maxLength={120} aria-label="Search this folder" placeholder={folder==="files"?"Search files and tasks":"Search this folder    /"} disabled={busy} value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value){setQ('');setPage(1);}}}/>
    </form>
    <select aria-label="Organisation" disabled={busy} value={org} onChange={e=>switchOrg(e.target.value)}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>
-   <button aria-label="Refresh desk" disabled={busy} onClick={refresh}><Icon name="refresh"/></button>
+   <button aria-label="Refresh desk" disabled={busy} onClick={()=>{refresh();if(service==='morning')restart(n=>n+1);}}><Icon name="refresh"/></button>
   </header>
   <nav className={css.side} aria-label="Desk folders">
    <button className={css.primary} disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');fail('');tell('');}}><Icon name="add"/>New task</button>
    <small>Daily desk</small>
-   {(['report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
-    <Icon name={{report:'tools',monitor:'horizon',office:'open'}[k]}/>{{report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
+   {(['morning','report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
+    <Icon name={{morning:'calendar',report:'tools',monitor:'horizon',office:'open'}[k]}/>{{morning:'My day',report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
    <small>Workspace</small>
    {(Object.keys(folders) as Folder[]).map(key=><button key={key} aria-pressed={!service&&!creating&&!tools&&folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
       <Icon name={key}/>{folders[key]}<span>{key==='flagged'?flags.length:key==='calendar'||key==='files'?'':data?.counts[key]}</span>
@@ -188,7 +190,7 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
    <p>Private pilot · Use fictional or non-sensitive records.</p>
   </nav>
   <section className={css.list} aria-label="Work list">
-   <div className={css.mobile}><button onClick={()=>show('folders')}>Folders</button>
+   <div className={css.mobile}><button onClick={()=>show('folders')}>Folders</button><button disabled={busy} onClick={()=>openService('morning')}>My day</button>
     <button disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');}}>＋ New task</button></div>
    <div className={css.heading}><h1>{title}</h1>
     <select value={sort} disabled={busy} aria-label="Sort tasks" onChange={e=>{setSort(e.target.value);setPage(1);select('');}}>
@@ -218,16 +220,17 @@ export default function Desk({org,user,orgs,switchOrg,request,requestResponse,ca
      </button>
      <button aria-label={'Flag '+row.title} disabled={busy} className={css.flag} aria-pressed={flags.includes(row.id)} onClick={()=>flag(row.id)}><Icon name="flagged"/></button>
     </article>)}
-    <div className={css.pages}><button disabled={busy||data.page<=1} onClick={()=>{setPage(data.page-1);select('');}}>Previous</button>
+    <div className={css.pages}><button disabled={busy||data.page<=1} onClick={()=>{link('');setPage(data.page-1);select('');}}>Previous</button>
      <span>{data.total} tasks · {data.page}/{data.pages}</span>
-     <button disabled={busy||data.page>=data.pages} onClick={()=>{setPage(data.page+1);select('');}}>Next</button></div>
+     <button disabled={busy||data.page>=data.pages} onClick={()=>{link('');setPage(data.page+1);select('');}}>Next</button></div>
    </>}
   </section>
   <main ref={pane} className={css.reader}>
    <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button></div>
    {notice&&<p role="status" className={css.notice}>{notice}</p>}{failure&&<p role="alert" className={css.error}>{failure}</p>}
    {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
-   {service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
+   {service==='morning'?<Morning key={generation} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
+     openFolder={go} updated={refresh} openTask={value=>{go('open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
     creating?<form className={css.form} onSubmit={e=>{e.preventDefault();void save('create',officeKey?{...draft,officeKey}:draft);}}>

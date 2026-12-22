@@ -27,6 +27,13 @@ export async function readPublicHorizon():Promise<HorizonReport>{
  }
  return resilientRead(readPublishedHorizon);
 }
+// An independent discovery refresh must not reset the clock on the text probe.
+export async function readMonitoredHorizon(){
+ if(process.env.VERCEL_ENV==='preview')return {report:await readPublicHorizon(),primary:null};
+ let primary:HorizonReport|null=null;
+ const report=await resilientRead(async()=>{const snapshot=await readPublishedHorizon();primary=snapshot;return snapshot;});
+ return {report,primary:primary as HorizonReport|null};
+}
 export async function readPublishedHorizon(){
  // The data branch is the durable snapshot. Read it afresh so platform cache
  // revalidation cannot hide a successfully published collection from the UI.
@@ -87,9 +94,11 @@ export async function triageHorizon(ctx:AuthorizedContext,input:unknown,load:()=
    if(!v.ownerId||!v.dueDate)throw new IntelligenceError('Choose an owner and an operational review date');
    const date=new Date(v.dueDate+'T00:00:00Z'),today=new Date(new Date().toISOString().slice(0,10)+'T00:00:00Z');
    if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==v.dueDate||date<today||date.getTime()>today.getTime()+365*86400000)throw new IntelligenceError('Choose a real review date within the next year');
-   const owner=await tx.membership.findFirst({where:{organizationId:ctx.organizationId,userId:v.ownerId,role:{in:['OWNER','ADMIN','EDITOR']}},include:{user:{select:{email:true}}}});
-   if(!owner)throw new IntelligenceError('Choose an active owner in this workspace',409);
-   const task=await tx.obligation.create({data:{organizationId:ctx.organizationId,automationKey:key,title:('Assess publication: '+item.title).slice(0,160),category:'Horizon scanning review',ownerName:owner.user.email,assigneeId:v.ownerId,dueDate:date,sourceUrl:item.url,status:'OPEN',notes:'Discovery metadata, not a verified legal obligation. Read the official publication and attachments, assess jurisdiction, applicability and effective dates, and record the decision. The due date is an internal review target.\n\nReviewer context: '+v.notes+(watchlist?'\n\nShared watchlist: '+watchlist.name+' (version '+watchlist.version+')'+(watchlist.matchedPhrase?' · Matched “'+watchlist.matchedPhrase+'”':''):'')}});taskId=task.id;
+   const owner=await requireMember(tx,{...ctx,userId:v.ownerId},WRITER).catch(error=>{
+    if(error instanceof IntelligenceError)throw new IntelligenceError('Choose an active owner in this workspace',409);
+    throw error;
+   });
+   const task=await tx.obligation.create({data:{organizationId:ctx.organizationId,automationKey:key,title:('Assess publication: '+item.title).slice(0,160),category:'Horizon scanning review',ownerName:owner.email,assigneeId:v.ownerId,dueDate:date,sourceUrl:item.url,status:'OPEN',notes:'Discovery metadata, not a verified legal obligation. Read the official publication and attachments, assess jurisdiction, applicability and effective dates, and record the decision. The due date is an internal review target.\n\nReviewer context: '+v.notes+(watchlist?'\n\nShared watchlist: '+watchlist.name+' (version '+watchlist.version+')'+(watchlist.matchedPhrase?' · Matched “'+watchlist.matchedPhrase+'”':''):'')}});taskId=task.id;
   }
   const state=taskId?'queued':'dismissed';
   await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:taskId?'horizon.review_queued':'horizon.dismissed',entityType:'HorizonItem',entityId,details:{itemId:item.id,revision:item.revision,state,taskId,notes:v.notes,snapshot:snapshotOf(item),url:item.url,feedGeneratedAt:report.generatedAt,observedAt:item.observedAt,...(watchlist?{watchlist}:{})}}});

@@ -116,6 +116,7 @@ function ReportPanel(props:Props){
  <strong>{g.label}</strong>
  <p>{g.clean}/{g.participants} completed all steps without help or unsupported statements. {g.pending} unverified. {g.repeat} repeat attempts excluded.</p>
  <p>{g.jointWins} finished faster with fewer corrections.</p>
+ {g.speedRatio!==null&&<p>Median time ratio · {g.speedRatio.toFixed(3)}× (comparison time divided by RegPilot time). {g.halfTime} of {g.participants} took half the time or less with no extra corrections. These pilot results cannot establish accuracy.</p>}
  {g.secondsSaved===null?<small>Medians require at least three participants, one comparison method and qualifying first attempts from everyone.</small>:<p>Median saving · {g.secondsSaved} seconds · {g.editsSaved} corrections. Negative values mean RegPilot took longer or required more edits.</p>}
  </section>)}</>}
  </section>;

@@ -107,3 +107,34 @@
 .files>div .record{margin:3px 0;padding:8px 0;border:0}
 .files form.decision{display:grid;gap:12px}
 .decision :is(textarea,select){display:block;width:100%;padding:8px;border-radius:7px;border:1px solid #b9c8dc;margin-top:5px}
+
+.dayStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:18px}
+.desk .dayStats button{display:grid;gap:3px;justify-content:start;text-align:left;align-content:start;background:#f0f5fc;color:#345171;font-size:13px;border-top:3px solid #5186bf;padding:11px}
+.desk .dayStats button:first-child{border-color:#c66a42}
+.desk .dayStats button:hover{background:#e0edf9}
+.dayStats b{font-size:24px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
+.sourceBar{padding:14px;border-radius:8px;border:1px solid #c7e6df;background:#edf9f5;color:#19594b}
+.sourceBar[data-warning=true]{background:#fff8eb;border-color:#f1deb5;color:#70421c}
+.sourceBar div{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
+.sourceBar div+div{margin-top:7px}
+.sourceBar span,.sourceBar p{font-size:13px}
+.sourceBar p{margin:10px 0 0}
+.dayBody{border:none;min-width:0;padding:0;margin:0}
+.dayBody h3{font-size:17px;margin:20px 0 8px}
+.publication,.gap{border-top:1px solid var(--edge);padding:15px 0}
+.publication>strong,.gap b,.gap small{display:block}
+.publication>strong{font-size:16px;margin-top:5px}
+.publication>small,.gap small{color:#406087;font-size:12px;font-weight:600}
+.publication p{margin:5px 0 10px;color:var(--muted)}
+.publication .actions,.plan .actions{margin:12px 0 0}
+.publication .actions a{padding-left:0}
+.gap,.pair{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.gap label{flex:1 1 220px}
+.gap button{color:var(--blue);border:1px solid var(--edge);overflow-wrap:anywhere}
+.plan{display:grid;gap:12px;border:1px solid #c5d7ed;background:#f5f9ff;border-radius:8px;padding:16px}
+.plan ul{margin:0;padding-left:18px}
+.pair label{flex:1 1 160px;min-width:0}
+.plan :is(select,textarea,input[type=date]){display:block;width:100%;border:1px solid #b5c7df;border-radius:6px;padding:9px;margin-top:5px;background:white;min-width:0}
+.check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.check input{width:18px;height:18px;margin:2px 0 0;flex-shrink:0;accent-color:var(--blue)}
+@media(max-width:410px){.desk .dayStats button{padding:8px;font-size:12px}.desk .mobile button{padding:8px;font-size:13px}.plan{padding:10px}}

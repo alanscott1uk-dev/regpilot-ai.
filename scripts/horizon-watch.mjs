@@ -9,8 +9,8 @@ do{
  try{
   const r=await fetch(new URL('/api/internal/horizon-refresh',origin),{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(125000)});
   const status=await r.json();
-  ok=r.ok&&['current','limited'].includes(status.health);
-  console.log(JSON.stringify({at:new Date(),ok,status:r.status,state:status.state,health:status.health,generatedAt:status.generatedAt,failures:status.failures}));
+  ok=r.ok&&status.health==='current'&&status.texts==='current';
+  console.log(JSON.stringify({at:new Date(),ok,status:r.status,state:status.state,health:status.health,texts:status.texts,textCheckedAt:status.textCheckedAt,generatedAt:status.generatedAt,failures:status.failures}));
  }catch{console.error(JSON.stringify({at:new Date(),ok:false,error:'Refresh endpoint unavailable'}));}
  if(once){process.exitCode=ok?0:1;break;}
  await delay(5*60000);

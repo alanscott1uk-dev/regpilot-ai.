@@ -97,3 +97,12 @@ test('draft evaluation separates false acceptances and false rejections without 
  assert.deepEqual(draftReview([{...cases[8],expected:'retain'}]).falseRejections,[1]);
  assert.throws(()=>draftReview([{...cases[0],output:{obligations:[],limitations:[]}}]));
 });
+
+test('paired time target counts people and rejects faster outcomes with additional corrections',()=>{
+ const first={...trial,elapsedSeconds:40},second={...trial,participantId:'b',elapsedSeconds:30,results:[{...trial.results[0],edits:3}]};
+ const third={...trial,participantId:'c',elapsedSeconds:100};
+ const run=(thirdSample:DeskTrial)=>pairedReview([first,second,thirdSample],'test',false).groups[0];
+ assert.equal(run(third).speedRatio,2);assert.equal(run(third).halfTime,1);
+ assert.equal(run({...third,elapsedSeconds:0}).speedRatio,null);
+ assert.equal(run({...third,accepted:false}).halfTime,null);
+});
