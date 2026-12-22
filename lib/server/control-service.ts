@@ -1,3 +1,4 @@
+import {writeControlLink} from "./control-link";
 import type {AuthorizedContext} from "./authorization";
 import {z} from "zod";
 import {db} from "./db";
@@ -21,8 +22,7 @@ export async function mapControl(ctx:AuthorizedContext,input:unknown){
  const parsed=z.object({controlId:z.uuid(),taskId:z.uuid(),rationale:z.string().trim().min(40).max(1200)}).safeParse(input);if(!parsed.success)throw new IntelligenceError("Choose a control and task, and explain the exact scope of this mapping");const v=parsed.data;
  return transaction(ctx,async tx=>{await requireMember(tx,ctx,ADMIN);
  const [control,task]=await Promise.all([tx.managedControl.findFirst({where:{id:v.controlId,organizationId:ctx.organizationId,enabled:true}}),tx.obligation.findFirst({where:{id:v.taskId,organizationId:ctx.organizationId}})]);if(!control||!task)throw new IntelligenceError("Control or task not found in this organisation",404);
- const link=await tx.controlLink.upsert({where:{controlId_obligationId:{controlId:control.id,obligationId:task.id}},create:{organizationId:ctx.organizationId,controlId:control.id,obligationId:task.id,mappedById:ctx.userId,rationale:v.rationale},update:{mappedById:ctx.userId,rationale:v.rationale}});
- await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:"control.scope_mapped",entityType:"ControlLink",entityId:link.id,details:{controlId:control.id,taskId:task.id}}});return {id:link.id};
+ return writeControlLink(tx,ctx,control.id,task.id,v.rationale);
  });
 }
 export async function generateDueReviews(ctx:AuthorizedContext,automated=false){

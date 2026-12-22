@@ -410,3 +410,37 @@ test('normalised search handles both mutation and separate fields without crossi
  row.title='GMPX';assert.equal(matchingPhrase(row,['gmp']),undefined);
  row.summary='GMP';assert.equal(matchingPhrase(row,['gmp']),'gmp');
 });
+
+import {capacitySummary,scenario,weeklyEstimate} from '../lib/horizon/capacity';
+
+test('capacity projections separate open work from future arrivals and do not use future weeks in replay',()=>{
+ const today=Date.parse('2026-12-21T00:00:00Z'),day=86400000;
+ const at=(offset:number)=>new Date(today+offset*day);
+ const dates=[-56,-49,-42,-35,-28,-21,-14,-7];
+ const past=dates.map(d=>({createdAt:at(d),completedAt:at(d+3),dueDate:at(d+4),status:'COMPLETE'}));
+ const current=[-1,0,6,7,14,28].map(d=>({createdAt:at(-1),completedAt:null,dueDate:at(d),status:'OPEN'}));
+ const plan=capacitySummary([...past,...current],today);
+ assert.equal(plan.open,6);assert.equal(plan.overdue,1);
+ assert.deepEqual(plan.periods.map(p=>p.due),[2,1,1,0]);
+ assert.equal(plan.history[7].arrivals,7);
+ assert.equal(plan.estimate?.arrivals.rate,2.5);
+ assert.equal(plan.estimate?.arrivals.meanError,1.5);
+ assert.equal(plan.estimate?.closures.meanError,0);
+ assert.deepEqual(weeklyEstimate([1,1,1,1,5,5,5,5]),{rate:5,meanError:2.5,lastWeekError:1});
+ assert.equal(scenario(plan,1).minimum,3);
+ assert.deepEqual(scenario(plan,1).weeks.map(w=>w.shortfall),[2,2,2,1]);
+ assert.deepEqual(scenario(plan,3).weeks.map(w=>w.projected),[6,5,5,4]);
+ assert.equal(scenario(plan,10).weeks[0].projected,0);
+ assert.equal(scenario(plan,0).weeks[3].projected,16);
+ assert.throws(()=>scenario(plan,-1));assert.throws(()=>scenario(plan,NaN));
+});
+
+test('sparse, new and inconsistent histories withhold forecasts without hiding current targets',()=>{
+ const t=+now;
+ const row={createdAt:new Date(t-80*86400000),completedAt:null,dueDate:new Date(t-86400000),status:'OPEN'};
+ for(const history of [[],[row],[{...row,createdAt:now}],[{...row,status:'COMPLETE'}]]){
+   const data=capacitySummary(history,t);
+   assert.equal(data.estimate,null);assert.ok(data.reason);assert.equal(scenario(data,0).weeks[3].projected,null);
+ }
+ assert.equal(scenario(capacitySummary([row],t),0).weeks[0].shortfall,1);
+});

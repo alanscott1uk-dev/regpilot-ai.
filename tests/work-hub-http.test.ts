@@ -18,3 +18,39 @@ test('work hub is gated, non-cacheable and requires verified identity before dat
  const invalid=new Request('https://example.invalid',{method:'POST',headers:{'content-type':'application/json'},body:'{broken'});
  assert.equal((await POST(invalid)).status,400);
 });
+
+import {calendarDays,deskQuery,flagList,shiftMonth} from '../lib/work-desk';
+import {signInDestination} from '../lib/auth-flow.mjs';
+test('desk calendar respects leap years, UTC month edges and bounded flags',()=>{
+ assert.equal(calendarDays('2028-02').at(-1),'2028-02-29');
+ assert.equal(calendarDays('2026-12')[1],'2026-12-01');
+ assert.equal(shiftMonth('2026-12',1),'2027-01');
+ assert.equal(shiftMonth('2000-01',-1),'2000-01');
+ assert.equal(signInDestination('/team/desk'),'/team/desk');
+ for(const query of ['month=2026-00','month=2026-11&day=2026-12-01','month=2026-02&day=2026-02-29','month=2026-12&flags=oops','month=2026-12&flags='+Array(101).fill(id).join(',')]){
+  assert.throws(()=>deskQuery(new URLSearchParams(query)));
+ }
+ assert.deepEqual(flagList(JSON.stringify([id,id])),[id]);assert.deepEqual(flagList('bad'),[]);
+ assert.deepEqual(deskQuery(new URLSearchParams('month=2026-12&flags=')).ids,[]);
+});
+
+import {researchLinks} from '../lib/work-desk';
+test('desk validates review folders and prevents mixed scopes',()=>{
+ for(const queue of ['gaps','horizon'])assert.equal(deskQuery(new URLSearchParams({month:'2026-12',queue})).queue,queue);
+ for(const values of ['queue=unknown','queue=gaps&flags=','queue=horizon&files=1','queue=horizon&view=complete','queue=gaps&day=2026-12-01']){
+  assert.throws(()=>deskQuery(new URLSearchParams('month=2026-12&'+values)));
+ }
+});
+test('desk recognises public reference formats once and never includes notes in destinations',()=>{
+ assert.deepEqual(researchLinks('Private draft. NCT00004451, PMID: 22966082. PMCID: PMC3257301. pmc3257301 / pmid 22966082?secret=hidden'),[
+   {label:'ClinicalTrials.gov · NCT00004451',href:'https://clinicaltrials.gov/study/NCT00004451'},
+   {label:'PubMed · 22966082',href:'https://pubmed.ncbi.nlm.nih.gov/22966082/'},
+   {label:'PubMed Central · PMC3257301',href:'https://pmc.ncbi.nlm.nih.gov/articles/PMC3257301/'}
+ ]);
+});
+test('desk ignores malformed identifiers, unlabelled numbers and user-supplied domains',()=>{
+ for(const note of ['','12245678','PMC0','PMID 03','PMID: 12345678901','testNCT00004451','NCT000044511','NCT00000000','PMC123x','https://example.invalid/unsupported']){
+  assert.deepEqual(researchLinks(note),[]);
+ }
+ assert.deepEqual(researchLinks('https://example.invalid/PMC1234?org=555'),[{label:'PubMed Central · PMC1234',href:'https://pmc.ncbi.nlm.nih.gov/articles/PMC1234/'}]);
+});

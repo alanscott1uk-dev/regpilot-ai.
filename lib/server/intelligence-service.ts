@@ -1,3 +1,4 @@
+import {writeControlLink} from "./control-link";
 import {Prisma} from "@prisma/client";
 import {db} from "./db";
 import type {AuthorizedContext} from "./authorization";
@@ -123,11 +124,18 @@ export async function getSourceImpact(ctx:AuthorizedContext){
     return [{taskId:d.obligation.id,title:d.obligation.title,status:d.obligation.status,evidenceFiles:d.obligation._count.evidence,sourceTitle:current.title,sourceUrl:current.url,previousHash:d.run.snapshot.contentHash,currentHash:current.contentHash}];
   }),limitReached:affected.length>100};
 }
-export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{candidateKey:string;decision:string;rationale:string;ownerName?:string;assigneeId?:string;dueDate?:string;title?:string}) {
+export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{candidateKey:string;decision:string;rationale:string;ownerName?:string;assigneeId?:string;dueDate?:string;title?:string;mapping?:{controlId:string;version:number;rationale:string}}) {
   requireRole(ctx,true);uuid(runId);
   if(!/^[a-f0-9]{64}$/.test(input.candidateKey)||!["ACCEPTED","DISMISSED"].includes(input.decision))throw new IntelligenceError("Choose a valid recommendation and decision");
   if(typeof input.rationale!=="string"||input.rationale.trim().length<20||input.rationale.length>800)throw new IntelligenceError("Explain your decision in 20 to 800 characters");
   const rationale=input.rationale.trim();
+  const mapping=input.mapping;
+  if(mapping){
+    if(input.decision!=="ACCEPTED"||typeof mapping.rationale!=="string"||mapping.rationale.trim().length<40||
+       mapping.rationale.length>1200||!Number.isInteger(mapping.version)||mapping.version<1)
+      throw new IntelligenceError("A control link needs an accepted task and an explanation of its scope.");
+    uuid(mapping.controlId);
+  }
   let dueDate:Date|undefined;
   if(input.decision==="ACCEPTED") {
     if(!input.title?.trim()||input.title.length>160||(!input.assigneeId&&(!input.ownerName?.trim()||input.ownerName.length>80)))throw new IntelligenceError("Enter a task title and choose an owner");
@@ -166,9 +174,15 @@ export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{
       const task=await tx.obligation.create({data:{organizationId:ctx.organizationId,title:input.title!.trim(),ownerName,assigneeId:input.assigneeId||null,dueDate:dueDate!,category:"Regulatory follow-up",sourceUrl:run.snapshot.url,sourceCheckedAt:run.snapshot.lastCheckedAt,originKey:candidate.key,
         notes:("Human-reviewed follow-up, not a legal compliance verdict. "+rationale).slice(0,500)}});
       obligationId=task.id;
+      if(mapping){
+        const control=await tx.managedControl.findFirst({where:{organizationId:ctx.organizationId,id:mapping.controlId,
+          enabled:true,version:mapping.version,programmeImport:{status:"ACCEPTED"},theme:{in:candidate.mappings.map(m=>m.id)}},select:{id:true}});
+        if(!control)throw new IntelligenceError("Control changed or is outside this recommendation. Refresh and check the mapping.",409);
+        await writeControlLink(tx,ctx,control.id,task.id,mapping.rationale.trim());
+      }
     }
     const decision=await tx.intelligenceDecision.create({data:{organizationId:ctx.organizationId,runId,candidateKey:input.candidateKey,decision:input.decision,rationale,reviewerId:ctx.userId,obligationId}});
-    await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:"intelligence.candidate_"+input.decision.toLowerCase(),entityType:"IntelligenceDecision",entityId:decision.id,details:{runId,candidateKey:candidate.key,resultHash:run.resultHash,snapshotId:run.snapshotId,sourceHash:run.snapshot.contentHash,profileVersion:run.profileVersion,obligationId,assigneeId:input.decision==='ACCEPTED'?input.assigneeId||null:null}}});
+    await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:"intelligence.candidate_"+input.decision.toLowerCase(),entityType:"IntelligenceDecision",entityId:decision.id,details:{runId,candidateKey:candidate.key,resultHash:run.resultHash,snapshotId:run.snapshotId,sourceHash:run.snapshot.contentHash,profileVersion:run.profileVersion,obligationId,...(mapping?{controlId:mapping.controlId,controlVersion:mapping.version}:{}),assigneeId:input.decision==='ACCEPTED'?input.assigneeId||null:null}}});
     return decision;
   });
 }

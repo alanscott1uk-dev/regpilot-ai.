@@ -10,7 +10,8 @@ export const dailyTools: WorkspaceTool[] = [
   {label:'Tasks', href:'/team/work', icon:'tasks', terms:'to do my work overdue assignments'},
   {label:'Regulatory updates', href:'/team/intelligence', icon:'updates', terms:'regulation changes legislation news'},
   {label:'Evidence', href:'/team/evidence', icon:'evidence', terms:'find upload file evidence vault documents review PDF'},
-  {label:'Reports', href:'/team/briefing', icon:'reports', terms:'report download export inspection briefing'}
+  {label:'Reports', href:'/team/briefing', icon:'reports', terms:'report download export inspection briefing'},
+  {label:'Work desk',href:'/team/desk',icon:'tasks',terms:'calendar inbox daily files flags work desk'}
 ];
 
 export const workspaceTools: WorkspaceTool[] = [

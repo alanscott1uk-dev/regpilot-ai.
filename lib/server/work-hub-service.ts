@@ -1,3 +1,5 @@
+import type {DeskQuery} from "../work-desk";
+import {reviewScope} from './review-capacity';
 import {Prisma} from '@prisma/client';
 import {randomUUID} from 'node:crypto';
 import {db} from './db';
@@ -81,7 +83,7 @@ function progressFor(task:{originKey:string|null;_count:{evidence:number;intelli
   assessment:assessmentId?{id:assessmentId,status:(row.reviewId?row.reviewStatus:row.latestStatus)||'UNAVAILABLE',independent:isAdmin&&(!!row.reviewId||row.latestIndependent===true),current:null,reason:null}:null};
 }
 /** Full-list counts and server pagination; no first-100-record approximation. */
-export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Date()) {
+export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Date(),desk?:DeskQuery) {
  return db.$transaction(async tx=>{
   const actor=await requireMember(tx,ctx),{day}=dayWindow(now);
   const isAdmin=ADMIN.includes(actor.role);
@@ -89,6 +91,30 @@ export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Da
   const sourceScope:Prisma.ObligationWhereInput={category:'Automated evidence follow-up',connectorId:{not:null},...(isAdmin?{}:{assigneeId:ctx.userId})};
   const reviews=reviewWhere(ctx,isAdmin),where=inboxWhere(ctx,query,now,reviews,sourceScope);
   const scope={organizationId:ctx.organizationId},open={...scope,status:{not:'COMPLETE' as const}};
+  // Calendar totals cover every open task, independently of search and pagination.
+  let calendar:Record<string,number>|null=null;
+  let extraCounts:{gaps?:number;horizon?:number}={};
+  if(desk){
+   const gaps:Prisma.ObligationWhereInput={...open,evidence:{none:{
+    ...scope,scanStatus:'CLEAN',reviewStatus:'APPROVED',reviewedAt:{not:null},
+    uploadedById:{not:null},reviewerId:{not:null},NOT:{reviewerId:{equals:tx.evidence.fields.uploadedById}}
+   }}};
+   const horizon:Prisma.ObligationWhereInput={...open,...reviewScope(ctx.organizationId)};
+   // Keep the search OR separate from the horizon OR. Missing proof is a review prompt only.
+   if(desk.queue)where.AND=[desk.queue==='gaps'?gaps:horizon];
+   extraCounts={gaps:await tx.obligation.count({where:gaps}),horizon:await tx.obligation.count({where:horizon})};
+   const start=new Date(desk.month+'-01T00:00:00Z'),end=new Date(start);
+   end.setUTCMonth(end.getUTCMonth()+1);
+   const groups=await tx.obligation.groupBy({by:['dueDate'],where:{...open,dueDate:{gte:start,lt:end}},_count:{_all:true}});
+   calendar=Object.fromEntries(groups.map(g=>[g.dueDate.toISOString().slice(0,10),g._count._all]));
+   if(desk.day)where.dueDate=new Date(desk.day+'T00:00:00Z');
+   if(desk.ids!==null){where.id={in:desk.ids};delete where.status;}
+   if(desk.files){
+    delete where.status;
+    where.evidence={some:{...scope}};
+    if(query.q)where.OR?.push({evidence:{some:{...scope,filename:{contains:query.q,mode:'insensitive'}}}});
+   }
+  }
   const [total,allOpen,mine,overdue,unassigned,review,sources,complete,members]=await Promise.all([
    tx.obligation.count({where}),tx.obligation.count({where:open}),tx.obligation.count({where:{...open,assigneeId:ctx.userId}}),
    tx.obligation.count({where:{...open,dueDate:{lt:day}}}),tx.obligation.count({where:{...open,assigneeId:null}}),
@@ -98,15 +124,15 @@ export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Da
    tx.membership.findMany({where:{...scope,role:{in:['OWNER','ADMIN','EDITOR']}},orderBy:{userId:'asc'},take:201,select:{role:true,user:{select:{id:true,email:true}}}})
   ]);
   const pages=Math.max(1,Math.ceil(total/WORK_PAGE_SIZE)),page=Math.min(query.page,pages);
-  const rows=await tx.obligation.findMany({where,orderBy:[{dueDate:'asc'},{id:'asc'}],skip:(page-1)*WORK_PAGE_SIZE,take:WORK_PAGE_SIZE,select:taskSelect(ctx.organizationId)});
+  const rows=await tx.obligation.findMany({where,orderBy:desk?.recent?[{updatedAt:'desc'},{id:'asc'}]:[{dueDate:'asc'},{id:'asc'}],skip:(page-1)*WORK_PAGE_SIZE,take:WORK_PAGE_SIZE,select:taskSelect(ctx.organizationId)});
   const progress=await progressRows(tx,ctx,rows.map(task=>task.id),isAdmin);
   const items=rows.map(({evidence,...task})=>{
    const safeTask={...task,changeAction:isAdmin||task.assigneeId===ctx.userId?task.changeAction:null};
    const observed=progress.get(task.id)!;
    return {...safeTask,evidenceToReview:evidence.length>0,reviewKinds:{files:observed.reviewableFiles,assessments:!!observed.reviewId},planningBlocked:planningBlock(task),canPlan:isAdmin&&!planningBlock(task),workflow:taskWorkflow(safeTask,ctx.organizationId,progressFor(task,observed,actor.role))};
   });
-  return {organizationId:ctx.organizationId,actorId:ctx.userId,role:actor.role,items,total,page,pages,pageSize:WORK_PAGE_SIZE,query:{...query,page},
-   counts:{open:allOpen,mine,overdue,unassigned,review,sources,complete},members:members.slice(0,200),membersLimited:members.length>200,generatedAt:now.toISOString()};
+  return {...(calendar?{calendar}:{}),organizationId:ctx.organizationId,actorId:ctx.userId,role:actor.role,items,total,page,pages,pageSize:WORK_PAGE_SIZE,query:{...query,page},
+   counts:{open:allOpen,mine,overdue,unassigned,review,sources,complete,...extraCounts},members:members.slice(0,200),membersLimited:members.length>200,generatedAt:now.toISOString()};
  },{isolationLevel:'RepeatableRead',timeout:12000});
 }
 /** Select metadata explicitly: storage keys, bytes, raw AI output and provider secrets never enter this response. */

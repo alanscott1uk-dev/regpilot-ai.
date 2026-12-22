@@ -1,0 +1,22 @@
+.panel{margin:18px 0;overflow-wrap:anywhere;color:#233b50;font-size:14px;line-height:1.55}
+.panel button{border:1px solid #3861a2;border-radius:9px;color:#173f7e;background:#f1f6ff;cursor:pointer;padding:12px;font:inherit;font-weight:650;max-width:100%;white-space:normal}
+.panel button:hover{background:#e3ecfc}
+.panel button:disabled{cursor:default}
+.panel :focus-visible{outline:3px solid #14766a;outline-offset:3px}
+.body{background:#f1f5fa;border:1px solid #d5e0ed;border-radius:14px;padding:16px}
+.body h4{margin:20px 0 5px;font-size:16px}
+.body p{margin:8px 0 14px;color:#33465f}
+.body small{color:#435a72;display:block;margin:4px 0}
+.body summary{cursor:pointer;color:#204f89;font-weight:650}
+.body mark{background:#ffe79d;color:#322300}
+.flags{padding:12px 12px 12px 30px;color:#704016;background:#fff3dc;border-radius:9px}
+.comparison section,.control{background:white;padding:14px;border:1px solid #d9e3ef;border-radius:10px;margin:10px 0}
+.comparison section:first-child{border-left:4px solid #896348}
+.comparison section:last-child{border-left:4px solid #087566}
+.comparison p{white-space:pre-wrap;margin-bottom:0}
+.control label{display:block;margin:14px 0 6px;font-weight:600}
+.control textarea{width:100%;box-sizing:border-box;border:1px solid #788fa8;border-radius:8px;font:inherit;padding:10px;margin-top:7px}
+.control input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+.task{border-top:1px solid #dae4f0;margin:12px 0;padding-top:12px}
+.task span{font-size:13px}
+@media(max-width:540px){.body{padding:10px}.control{padding:10px}}

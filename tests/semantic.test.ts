@@ -52,3 +52,17 @@ test("a provider failure is not automatically retried",async()=>{
   let calls=0;const model=new MockLanguageModelV3({doGenerate:async()=>{calls++;throw new Error("fictional provider failure");}});
   await assert.rejects(()=>generateSemantic(input,model));assert.equal(calls,1);
 });
+
+for(const [label,source,quote,changes] of [
+  ['cropped negation','You are not required to keep fictional widget records.','required to keep fictional widget records.',{}],
+  ['reversed prohibition','Operators must not disclose the details of any widget.',null,{}],
+  ['advice upgraded to a duty','Operators should keep their widget records.',null,{}],
+  ['invented duration',main,null,{action:'Store the records for 15 years.'}],
+  ['invented unit','Operators must keep the widget register for 30 days.',null,{action:'Retain the register for 30 years.'}],
+  ['remote condition',main,null,{conditions:['A separate group may qualify']}],
+  ['invented waiver','You must update the fictional register every month.',null,{kind:'exemption'}],
+] as const)test('withholds '+label+' even with a real citation',()=>{
+ const text=source+' '+'Unrelated material. '.repeat(30)+'A separate group may qualify for another scheme.';
+ const result=groundSemanticOutput(output({quote:quote??source,exceptions:[],conditions:[],...changes}),{...input,text});
+ assert.equal(result.grounding?.rejected,1);assert.equal(result.candidates.length,0);
+});

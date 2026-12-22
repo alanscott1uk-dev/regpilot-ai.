@@ -1,3 +1,5 @@
+import {reviewCapacity} from "../lib/server/review-capacity";
+import {reviewImpact} from "../lib/server/review-impact";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -41,7 +43,35 @@ test("intelligence workflow: isolation, review gates, exactly-once tasks, stale 
     await db.membership.update({where:{organizationId_userId:{organizationId:maker.organizationId,userId:maker.userId}},data:{role:'VIEWER'}});
     await assert.rejects(()=>decideCandidate(reviewer,generated.id,accept),(e:any)=>e.status===409&&/team member/.test(e.message));
     await db.membership.update({where:{organizationId_userId:{organizationId:maker.organizationId,userId:maker.userId}},data:{role:'OWNER'}});
-    const outcomes=await Promise.allSettled([decideCandidate(reviewer,generated.id,accept),decideCandidate(reviewer,generated.id,accept)]);
+    const scope={organizationId:maker.organizationId};
+    const programme=await db.programmeImport.create({data:{...scope,createdById:maker.userId,inputHash:"a".repeat(64),evidenceManifest:[],method:"RULES",status:"ACCEPTED"}});
+    const fields={...scope,importId:programme.id,proposalKey:"b".repeat(64),title:"Supplier files",description:"Fictional assessment",
+      testProcedure:"Check the supplier register.",theme:"suppliers",ownerId:maker.userId,scheduledById:maker.userId,
+      intervalDays:30,nextReviewAt:new Date()};
+    const supplier=await db.managedControl.create({data:fields});
+    const unrelated=await db.managedControl.create({data:{...fields,theme:"privacy",proposalKey:"c".repeat(64)}});
+    const paused=await db.managedControl.create({data:{...fields,enabled:false,proposalKey:"d".repeat(64)}});
+    const assessment=await reviewImpact(reviewer,generated.id,accept.candidateKey);
+    assert.equal(assessment.quote,result.candidates[0].quote);
+    assert.deepEqual(assessment.matches.map(c=>c.id),[supplier.id]);
+    assert.equal(assessment.comparison.state,"baseline");
+    await assert.rejects(()=>reviewImpact(outside,generated.id,accept.candidateKey),(e:any)=>e.status===404);
+    const mapping={controlId:supplier.id,version:1,rationale:"Supplier review records are within the scope of this fictional review."};
+    for(const change of [{controlId:unrelated.id},{controlId:randomUUID()},{controlId:paused.id},{version:2}]){
+      await assert.rejects(()=>decideCandidate(reviewer,generated.id,{...accept,mapping:{...mapping,...change}}),(e:any)=>e.status===409);
+    }
+    await assert.rejects(()=>decideCandidate(reviewer,generated.id,{...accept,mapping:{...mapping,rationale:"short"}}),(e:any)=>e.status===400);
+    assert.equal(await db.obligation.count({where:scope}),0);
+    assert.equal(await db.controlLink.count({where:scope}),0);
+    const outcomes=await Promise.allSettled([1,2].map(()=>decideCandidate(reviewer,generated.id,{...accept,mapping})));
+    assert.equal(await db.controlLink.count({where:scope}),1);
+    assert.equal(await db.auditEvent.count({where:{...scope,action:"control.scope_mapped"}}),1);
+    assert.equal((await reviewCapacity(reviewer)).open,1);
+    assert.equal((await reviewCapacity(outside)).open,0);
+    const linked=await reviewImpact(reviewer,generated.id,accept.candidateKey);
+    assert.equal(linked.existing?.controlLinks[0].control.title,"Supplier files");
+    assert.equal(linked.matches[0].tasks[0].evidence.state,"missing-evidence");
+    assert.equal(linked.matches[0].tasks[0].id,linked.existing?.id);
     assert.equal(outcomes.filter(r=>r.status==="fulfilled").length,1);
     assert.equal(await db.obligation.count({where:{organizationId:maker.organizationId,originKey:accept.candidateKey}}),1);
     const accepted=(await getIntelligenceWorkspace(reviewer)).runs[0].decisions[0];
@@ -65,6 +95,15 @@ test("intelligence workflow: isolation, review gates, exactly-once tasks, stale 
     assert.equal((await getIntelligenceWorkspace(reviewer)).runs[0].result,null);
     await db.intelligenceRun.update({where:{id:fresh.id},data:{result:result as any,resultHash:hashValue(result)}});
     const newer=await db.regulatorySnapshot.create({data:{organizationId:maker.organizationId,sourceId:snapshot.sourceId,title:snapshot.title,url:snapshot.url,bodyText:text+" Review the latest source.",contentHash:sourceTextHash(text+" Review the latest source."),capturedById:maker.userId,firstCapturedAt:new Date(Date.now()+1000)}});
+    assert.equal((await reviewImpact(reviewer,generated.id,accept.candidateKey)).stale,true);
+    const nextRun=await createIntelligenceRun(maker,newer.id);
+    const latest=await reviewImpact(reviewer,nextRun.id,accept.candidateKey);
+    assert.equal(latest.comparison.state,"same");
+    assert.equal(latest.previousHash,snapshot.contentHash);
+    await db.regulatorySnapshot.update({where:{id:snapshot.id},data:{contentHash:"0".repeat(64)}});
+    assert.equal((await reviewImpact(reviewer,nextRun.id,accept.candidateKey)).previousInvalid,true);
+    await assert.rejects(()=>reviewImpact(reviewer,generated.id,accept.candidateKey),(e:any)=>e.status===409);
+    await db.regulatorySnapshot.update({where:{id:snapshot.id},data:{contentHash:snapshot.contentHash}});
     const impact=await getSourceImpact(reviewer);
     assert.equal(impact.tasks.length,1);assert.equal(impact.tasks[0].taskId,accepted.obligation?.id);
     assert.equal(impact.tasks[0].evidenceFiles,0);assert.notEqual(impact.tasks[0].previousHash,impact.tasks[0].currentHash);
@@ -80,6 +119,9 @@ test("intelligence workflow: isolation, review gates, exactly-once tasks, stale 
     await db.intelligenceRun.deleteMany({where:{organizationId:{in:orgIds}}});
     await db.businessProfile.deleteMany({where:{organizationId:{in:orgIds}}});
     await db.auditEvent.deleteMany({where:{organizationId:{in:orgIds}}});
+    await db.controlLink.deleteMany({where:{organizationId:{in:orgIds}}});
+    await db.managedControl.deleteMany({where:{organizationId:{in:orgIds}}});
+    await db.programmeImport.deleteMany({where:{organizationId:{in:orgIds}}});
     await db.obligation.deleteMany({where:{organizationId:{in:orgIds}}});
     await db.regulatorySnapshot.deleteMany({where:{organizationId:{in:orgIds}}});
     await db.membership.deleteMany({where:{organizationId:{in:orgIds}}});

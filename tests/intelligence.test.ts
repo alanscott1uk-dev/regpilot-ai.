@@ -77,3 +77,24 @@ test("devolved nation tags cannot silently create irrelevant matched obligations
  const england=analysePublication({sourceId:"fss-starting-business",text:quote,profile:{activities:["food-business"],jurisdictions:["England"]}});
  assert.equal(england.candidates[0].applicability,"needs-context");
 });
+
+test("negation, advice and unpunctuated lines preserve exact source coordinates",()=>{
+  const text="You need not submit a duplicate declaration\r\nYou must not send confidential forms\nOperators should keep the 1.5 litre containers\nYou are no longer required to sign the register.";
+  const result=analysePublication({sourceId:"home-office-domestic",text,profile});
+  assert.deepEqual(result.candidates.map(c=>c.language),["exemption","prohibition","recommendation","exemption"]);
+  for(const c of result.candidates)assert.equal(text.slice(c.start,c.end),c.quote);
+});
+
+import {comparePassage} from "../lib/regulatory/passages";
+test("earlier text alignment withholds ambiguous and weak matches and preserves offsets",()=>{
+  const quote="Operators must retain supplier records for five years.";
+  const changed=quote.replace("five","three"),other=changed.replace("three","two");
+  const previous="Introductory sentence. "+changed;
+  assert.equal(comparePassage(quote).state,"baseline");
+  assert.equal(comparePassage(quote,quote).state,"same");
+  const candidate=comparePassage(quote,previous);
+  assert.equal(candidate.state,"similar");
+  assert.equal(previous.slice(candidate.prior!.start,candidate.prior!.end),changed);
+  assert.equal(comparePassage(quote,previous+" "+other).state,"ambiguous");
+  assert.equal(comparePassage(quote,"A different subject.").prior,null);
+});

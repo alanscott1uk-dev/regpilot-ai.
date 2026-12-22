@@ -1,3 +1,4 @@
+import {reviewCapacity} from "../lib/server/review-capacity";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -37,6 +38,9 @@ test('horizon review is tenant-scoped, assigned, revision-bound, idempotent and 
   assert.equal(results[0].taskId,results[1].taskId);assert.equal(results.filter(r=>r.reused).length,1);
   const task=await db.obligation.findUniqueOrThrow({where:{id:results[0].taskId!}});assert.equal(task.assigneeId,ctx.userId);assert.equal(task.status,'OPEN');assert.equal(task.sourceCheckedAt,null);assert.match(task.notes,/not a verified legal obligation/);
   assert.match(task.notes,/Medicines queue \(version 2\) · Matched “fictional horizon”/);
+  assert.equal((await reviewCapacity(ctx)).open,1);
+  assert.equal((await reviewCapacity(other)).open,0);
+  await assert.rejects(()=>reviewCapacity({...other,organizationId:ctx.organizationId}),(e:any)=>e.status===403);
   const outstanding=await horizonWorkspace(ctx);
   assert.equal(outstanding.openReviews.length,1);
   assert.equal(outstanding.openReviews[0].id,task.id);

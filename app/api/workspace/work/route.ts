@@ -1,3 +1,4 @@
+import {deskQuery} from '../../../../lib/work-desk';
 import {NextResponse} from 'next/server';
 import {workspaceConfigured,authorisedWorkspaceContext,AccessError} from '../../../../lib/server/ai-auth';
 import {IntelligenceError} from '../../../../lib/server/intelligence-service';
@@ -18,7 +19,7 @@ export async function GET(request:Request){
   if(!workUuid(org))return reply({error:'Invalid organisation'},400);
   const ctx=await authorisedWorkspaceContext(request,org,['OWNER','ADMIN','EDITOR','VIEWER']);
   const id=params.get('taskId');
-  return reply(id?await workTask(ctx,id):await workInbox(ctx,parseWorkQuery(params)));
+  return reply(id?await workTask(ctx,id):await workInbox(ctx,parseWorkQuery(params),new Date(),params.get('desk')==='1'?deskQuery(params):undefined));
  }catch(error){return failure(error);}
 }
 export async function POST(request:Request){

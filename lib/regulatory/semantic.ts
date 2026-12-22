@@ -1,7 +1,8 @@
+import {interpretationConflict} from "./passages";
 import {z} from "zod";
 import {CONTROL_THEMES,hashValue,parseProfile,type Analysis,type BusinessProfile,type Candidate} from "./intelligence";
 
-export const SEMANTIC_ENGINE_VERSION="obligation-semantic-1.0.0";
+export const SEMANTIC_ENGINE_VERSION="obligation-semantic-1.1.0";
 const quote=z.string().min(8).max(1800);
 export const semanticSchema=z.object({
   obligations:z.array(z.object({
@@ -33,6 +34,7 @@ export function groundSemanticOutput(raw:unknown,input:SemanticInput):Analysis {
   if(input.text.length<80||input.text.length>20000)throw new Error("A bounded source excerpt is required");
   const output=semanticSchema.parse(raw),candidates:Candidate[]=[],seen=new Set<string>();
   let rejected=0;
+  const conflicts=new Set<string>();
   for(const proposal of output.obligations){
     try{
       const main=anchor(input.text,proposal.quote),key=hashValue({sourceId:input.sourceId,quote:proposal.quote});
@@ -40,6 +42,8 @@ export function groundSemanticOutput(raw:unknown,input:SemanticInput):Analysis {
       const conditions=proposal.conditions.map(q=>anchor(input.text,q));
       const exceptions=proposal.exceptions.map(q=>anchor(input.text,q));
       const dates=proposal.dateQuotes.map(q=>anchor(input.text,q));
+      const conflict=interpretationConflict(input.text,main,proposal,[...conditions,...exceptions,...dates]);
+      if(conflict){conflicts.add(conflict);rejected++;continue;}
       // Keep neighbouring source text visible so omitted context can be spotted by a reviewer.
       const start=Math.max(0,main.start-400),end=Math.min(input.text.length,main.end+400);
       const change=input.previousText===undefined?"baseline":input.previousText.includes(main.quote)?"existing":"added-or-reworded";
@@ -60,7 +64,8 @@ export function groundSemanticOutput(raw:unknown,input:SemanticInput):Analysis {
     grounding:{proposed:output.obligations.length,retained:candidates.length,rejected,meaningVerified:false},
     warnings:["AI-generated interpretations, not verified legal obligations. Exact quotations were checked against the saved excerpt; meaning and completeness were not.",
       "Control suggestions are internal themes, not certified cross-framework equivalences. Dates are quoted context, not assigned deadlines.",
-      ...(rejected?[`${rejected} proposal(s) withheld because a supporting quotation was missing or ambiguous.`]:[]),
+      ...(rejected?[`${rejected} proposal(s) withheld because citation or consistency checks failed.`]:[]),
+      ...Array.from(conflicts,reason=>"Review the original excerpt for a possible "+reason+"."),
       ...(!candidates.length?["No grounded recommendations remain. This is not evidence that the publication contains no duties."]:[]),
       ...(input.text.length>=12000?["This excerpt may be truncated. Review the full publication."]:[]),...output.limitations]};
 }

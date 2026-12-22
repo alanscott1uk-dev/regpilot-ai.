@@ -1,8 +1,9 @@
+import {classifyPassage,languageSignals,passages} from "./passages";
 import {createHash} from "node:crypto";
 import type {Interpretation} from "./semantic";
 import {REGULATORY_SOURCES} from "../regulatory-sources.mjs";
 
-export const ENGINE_VERSION = "obligation-triage-1.1.0";
+export const ENGINE_VERSION = "obligation-triage-1.2.0";
 export const ACTIVITIES = ["personal-data", "employing-staff", "premises", "medicines", "controlled-drugs", "food-business", "consumer-sales", "vat-registered", "limited-company", "commercial-waste", "supply-chain", "sponsored-workers"] as const;
 export const JURISDICTIONS = ["England", "Scotland", "Wales", "Northern Ireland"] as const;
 export type BusinessProfile = {activities: string[]; jurisdictions: string[]};
@@ -62,16 +63,14 @@ export function analysePublication(input: {sourceId: string; text: string; previ
   const candidates: Candidate[] = [], seen = new Set<string>();
   let limitReached = false;
   // Preserve exact offsets into the stored source; do not normalise quotes after matching.
-  const segments = text.matchAll(/[^.!?\n]+(?:[.!?]+|$)/g);
-  for (const segment of segments) {
-    const quote = segment[0].trim();
-    if (!/\b(must|shall|should|required to|need to)\b/i.test(quote) || quote.length < 20) continue;
+  for (const {quote,start,end} of passages(text)) {
+    const language=classifyPassage(quote);
+    if(!language||quote.length<20)continue;
     if (candidates.length >= 30) {limitReached = true; break;}
     const key = hashValue({sourceId:input.sourceId,quote});
     if (seen.has(key)) continue;
     seen.add(key);
-    const start = segment.index! + segment[0].indexOf(quote), end = start + quote.length;
-    const language = /\b(must not|shall not)\b/i.test(quote) ? "prohibition" : /\b(must|shall|required to|need to)\b/i.test(quote) ? "mandatory-language" : "recommendation";
+    const flags=languageSignals(quote);
     const catalogue=REGULATORY_SOURCES.find(s=>s.id===input.sourceId);
     const knownActivities=catalogue?.activities?.length?catalogue.activities:(sourceActivities[input.sourceId]||[]);
     const relevant=knownActivities.filter(a=>profile.activities.includes(a));
@@ -82,8 +81,9 @@ export function analysePublication(input: {sourceId: string; text: string; previ
       :["No confirmed match between the publication's discovery tags and selected activities. Absence of a match does not establish an exemption."];
     if(!territoryMatch)reasons.push("The catalogue territory tags do not overlap the declared business locations. Check the original publication before concluding that it is inapplicable.");
     const questions = ["Does the whole publication apply to this business, including any exceptions?", "What is the legal status and effective date of this passage?"];
-    if (/\b(if|unless|except|where|when|provided that)\b/i.test(quote)) questions.push("Check the condition or exception in this passage before assigning work.");
-    if (/\b(not required|do not need|does not need|need not|no longer|not necessary)\b/i.test(quote)) questions.push("This passage may describe an exemption or removal of a requirement; do not turn it into a positive duty.");
+    if (flags.conditional) questions.push("Check the condition or exception in this passage before assigning work.");
+    if (flags.exemption) questions.push("Check for an exemption or removal of a requirement before assigning work.");
+    if ([flags.exemption,flags.duty,flags.prohibition,flags.advice].filter(Boolean).length>1) questions.push("This passage mixes instructions. Check each clause and its scope separately.");
     if (!profile.jurisdictions.length) questions.push("Which UK nations does the business operate in?");
     if (profile.jurisdictions.includes("Scotland") || profile.jurisdictions.includes("Northern Ireland")) questions.push("Confirm the territorial scope; this GOV.UK page may link to different rules for Scotland or Northern Ireland.");
     const change = input.previousText === undefined ? "baseline" : input.previousText.includes(quote) ? "existing" : "added-or-reworded";

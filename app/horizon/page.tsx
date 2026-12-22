@@ -9,6 +9,7 @@ import {matchesReviewedScope,type ReviewedSiteScope} from '../../lib/horizon/rev
 import {ApplicabilityAssessment} from './applicability-assessment';
 import {WatchlistControls} from './watchlist-controls';
 import {coverage,observationIssue,reviewBoard,reviewContext,reviewPrompt,snapshotOf,type Lane,type OpenReview,type Review} from '../../lib/horizon/briefing';
+import {CapacityPanel} from './capacity';
 import {Evidence,FollowUp,PreviousReview,Queue} from './review-brief';
 import ui from './horizon.module.css';
 type Workspace={openReviews?:OpenReview[];moreReviews?:boolean;watchlists:HorizonWatch[];role:string;members:{id:string;email:string}[];activities:string[];decisions:(Review&{notes:string;watchlist?:{name:string;version:number;matchedPhrase:string|null}})[];limited:boolean};
@@ -112,11 +113,12 @@ function HorizonDesk({context,report,state:remoteState,error,loading,reloadRepor
    setSelected(null);setMessage(result.reused?'Existing review decision found.':action==='queue'?'Review task created with the selected owner and date.'+syncWarning:'This publication revision was dismissed with your rationale.');
   }catch(e){if(valid())setMessage(e instanceof Error?e.message:'Could not save review');}finally{if(valid())setBusy(false);}
  }
- return <div className={ui.page}><header className={ui.top}><a href='/workbench' className={ui.brand}>RegPilot <span>AI</span></a><nav aria-label='Workspace navigation'><a href='/team/operations'>Operations</a><a href='/team/sources'>Source history</a><a href='/team/changes'>Change response</a><a href='/team/setup'>Workspace setup</a></nav></header>
+ return <div className={ui.page}><header className={ui.top}><a href='/workbench' className={ui.brand}>RegPilot <span>AI</span></a><nav aria-label='Workspace navigation'><a href={workspaceHref('/team/intelligence',orgId)}>Impact review</a><a href={workspaceHref('/team/operations',orgId)}>Operations</a><a href='/team/sources'>Source history</a><a href='/team/changes'>Change response</a><a href='/team/setup'>Workspace setup</a></nav></header>
  <main className={ui.main}><header className={ui.hero}><div><span className={ui.eyebrow}>REGULATORY HORIZON FEED</span><h1>Regulatory <em>briefing</em></h1><p>See which publications match your business, compare revisions and assign a review to your team.</p>
  {report&&<a href="#review-queue">Jump to review queue ↓</a>}</div><aside className={ui.pulse}><span className={ui.status}>{loading?'CHECKING FEED':state.toUpperCase()}</span><strong>{report?.items.length??'—'}</strong><span>publication records · last 30 days</span><small>{report?'Collected '+new Date(report.generatedAt).toLocaleString('en-GB',{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'})+' UTC':'Waiting for verified collection'}</small><button onClick={()=>void reloadReport()} disabled={loading}>Refresh feed</button></aside></header>
  {context.error&&context.signedIn&&<p className={ui.alert} role='alert'>{context.error}</p>}
  {error&&<p className={ui.alert} role='alert'>{error}</p>}
+ {workspace&&<CapacityPanel key={orgId+':'+workspace.decisions.length} orgId={orgId} request={request}/>}
  {workspace?.openReviews&&<FollowUp open={workspace.openReviews} more={!!workspace.moreReviews} orgId={orgId} now={now}/>}
  {report&&<><div className={ui.context}><p><b>Discovery only.</b> Verify obligations and deadlines at the source. Priority reflects document category and selected activities.</p><a href={report.runId?'https://github.com/alanscott1uk-dev/regpilot-ai./actions/runs/'+report.runId:report.collectionMode==='ON_DEMAND_PREVIEW'?'https://github.com/alanscott1uk-dev/regpilot-ai./actions/workflows/official-source-probe.yml':'https://github.com/alanscott1uk-dev/regpilot-ai./actions/workflows/continuous-public-watch.yml'} target='_blank' rel='noreferrer'>View collection runs ↗</a></div>
  {health&&<Evidence health={health}/>}
