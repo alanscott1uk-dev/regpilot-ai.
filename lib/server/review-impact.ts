@@ -1,3 +1,4 @@
+import {crossPublication} from './cross-publication';
 import {z} from 'zod';
 import {officialSourceUrl} from '../regulatory-sources.mjs';
 import {comparePassage,classifyPassage,languageSignals} from '../regulatory/passages';
@@ -69,7 +70,9 @@ export async function reviewImpact(ctx:AuthorizedContext,runId:string,key:string
           evidence:evidenceReadiness(evidence.slice(0,20))
         }))});
     }
-    return {runId,key,stale,existing,matches,moreControls:controls.length>8,warnings,
+    const cross=await crossPublication(tx,organizationId,s.sourceId,candidate,stale?null:run.profileVersion);
+    if(cross.interpretations.some(i=>i.different)||cross.matches.some(m=>m.passages.some(p=>p.reasons.length)))warnings.push('Other publications contain qualifications or differences. Check scope and timing before accepting this suggestion.');
+    return {cross,runId,key,stale,existing,matches,moreControls:controls.length>8,warnings,
       before:s.bodyText.slice(Math.max(0,candidate.start-240),candidate.start),
       after:s.bodyText.slice(candidate.end,candidate.end+240),
       quote:candidate.quote,sourceUrl:s.url,sourceTitle:s.title,sourceHash:s.contentHash,

@@ -39,6 +39,21 @@ export function observationIssue(item: HorizonItem, report: HorizonReport, state
   return null;
 }
 
+// Only measure intervals bounded by known snapshots and the current clock.
+// Truncated history cannot establish uptime before the oldest available observation.
+export function observedFreshness(stamps:number[],now:number){
+ const times=[...new Set(stamps.filter(t=>Number.isFinite(t)&&t<=now))].sort((a,b)=>a-b);
+ if(!times.length)return null;
+ const hour=3600000,from=Math.max(times[0],now-168*hour);
+ const observed=now-from;
+ if(observed<hour)return null;
+ let fresh=0;
+ for(const [i,t] of times.entries()){
+  fresh+=Math.max(0,Math.min(now,t+3*hour,times[i+1]??now)-Math.max(t,from));
+ }
+ return {hours:Math.round(observed/hour*10)/10,overdueHours:Math.round((observed-fresh)/hour*10)/10,
+   snapshots:times.filter(t=>t>from).length,fullWeek:observed===168*hour};
+}
 export function coverage(report: HorizonReport, now: number) {
   const stamp = Date.parse(report.generatedAt);
   const history = [...new Set((report.pipeline?.history ?? []).map(h => Date.parse(h.generatedAt)))]
@@ -47,6 +62,8 @@ export function coverage(report: HorizonReport, now: number) {
   const available = new Set(report.feeds.map(f => f.id));
   return {
     state: reportState(report, now),
+    reserve:report.limitations.some(line=>line.startsWith('Independent recovery collection.')),
+    freshness:report.pipeline&&!report.collectionMode?observedFreshness([stamp,...history],now):null,
     ageMinutes: Math.max(0, Math.floor((now-stamp)/60000)),
     retained: report.items.filter(i => i.observedAt !== report.generatedAt).length,
     absent: PUBLISHERS.filter(p => !available.has(p.id)).map(p => p.name),

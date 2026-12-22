@@ -10,6 +10,8 @@ export function Evidence({health}:{health:ReturnType<typeof coverage>}){
  const checks=REGULATORY_SOURCES.filter(source=>failed.has(source.id));
  return <section className={ui.evidence} aria-label="Collection evidence">
    <div><b>Last collection</b><span>{health.ageMinutes} min ago · {health.retained} retained records</span>
+     {health.reserve&&<b>Independent recovery collection</b>}
+     {health.freshness&&<span>{health.freshness.overdueHours} of {health.freshness.hours} observed hours beyond the three-hour freshness limit · {health.freshness.snapshots} updates. {health.freshness.fullWeek?'Seven-day window.':'Partial history.'}</span>}
      {health.intervals>0&&<span>{health.gapsOverThreeHours} of {health.intervals} intervals exceeded 3 hours. Longest gap {health.longestGapMinutes} min.</span>}
      {health.absent.length>0&&<details><summary>{health.absent.length} publishers outside this run</summary>{health.absent.join(' · ')}</details>}
    </div>

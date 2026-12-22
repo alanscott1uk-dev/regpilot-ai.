@@ -1,3 +1,5 @@
+import {groundSemanticOutput,SEMANTIC_ENGINE_VERSION} from '../lib/regulatory/semantic';
+import {hashValue as digestAnalysis} from '../lib/regulatory/intelligence';
 import {reviewCapacity} from "../lib/server/review-capacity";
 import {reviewImpact} from "../lib/server/review-impact";
 import test from "node:test";
@@ -51,10 +53,27 @@ test("intelligence workflow: isolation, review gates, exactly-once tasks, stale 
     const supplier=await db.managedControl.create({data:fields});
     const unrelated=await db.managedControl.create({data:{...fields,theme:"privacy",proposalKey:"c".repeat(64)}});
     const paused=await db.managedControl.create({data:{...fields,enabled:false,proposalKey:"d".repeat(64)}});
+    const otherText='Businesses must not retain supplier assessment records and keep them current. Extra guidance to review in the original document.';
+    const other=await db.regulatorySnapshot.create({data:{...scope,sourceId:'uk-data-protection',title:'Synthetic second source',url:'https://www.gov.uk/data-protection-your-business',bodyText:otherText,contentHash:sourceTextHash(otherText),capturedById:maker.userId,reviewStatus:'REVIEWED',reviewerId:reviewer.userId,reviewedAt:new Date()}});
+    const secondDraft=groundSemanticOutput({obligations:[{
+     quote:otherText.split('. ')[0]+'.',kind:'prohibition',subject:'Fictional businesses',action:'Avoid storing the specified supplier records.',
+     applicabilityReason:'This is a fictional draft.',dateQuotes:[],conditions:[],exceptions:[],controlIds:['records','suppliers'],questions:[]
+    }],limitations:[]},{sourceId:other.sourceId,profile,text:otherText});
+    const secondRun=await db.intelligenceRun.create({data:{...scope,snapshotId:other.id,createdById:maker.userId,
+      result:JSON.parse(JSON.stringify(secondDraft)),resultHash:digestAnalysis(secondDraft),engineVersion:SEMANTIC_ENGINE_VERSION,profile,profileVersion:1}});
     const assessment=await reviewImpact(reviewer,generated.id,accept.candidateKey);
     assert.equal(assessment.quote,result.candidates[0].quote);
     assert.deepEqual(assessment.matches.map(c=>c.id),[supplier.id]);
     assert.equal(assessment.comparison.state,"baseline");
+    assert.equal(assessment.cross.checked,1);
+    assert.equal(assessment.cross.interpretations[0].different,true);
+    await db.intelligenceRun.update({where:{id:secondRun.id},data:{resultHash:'0'.repeat(64)}});
+    assert.equal((await reviewImpact(reviewer,generated.id,accept.candidateKey)).cross.interpretations.length,0);
+    await db.intelligenceRun.delete({where:{id:secondRun.id}});
+    assert.equal(assessment.cross.matches[0].passages[0].reasons[0],'Different instruction');
+    await db.regulatorySnapshot.update({where:{id:other.id},data:{bodyText:otherText+' unverified edit'}});
+    assert.equal((await reviewImpact(reviewer,generated.id,accept.candidateKey)).cross.withheld,1);
+    await db.regulatorySnapshot.delete({where:{id:other.id}});
     await assert.rejects(()=>reviewImpact(outside,generated.id,accept.candidateKey),(e:any)=>e.status===404);
     const mapping={controlId:supplier.id,version:1,rationale:"Supplier review records are within the scope of this fictional review."};
     for(const change of [{controlId:unrelated.id},{controlId:randomUUID()},{controlId:paused.id},{version:2}]){

@@ -4,9 +4,12 @@ import {workspaceHref} from '../../../lib/client/workspace-context';
 import {calendarDays,flagList,folders,researchLinks,shiftMonth,type Folder} from '../../../lib/work-desk';
 import {safeWorkSource} from '../../../lib/work-hub.mjs';
 import type {workInbox,workTask,planWork} from '../../../lib/server/work-hub-service';
+import {DocumentReader} from '../evidence/document-reader';
 import {CompletionPanel} from '../work/completion-panel';
 import {TaskProgress} from '../work/task-progress';
 import {searchTools,toolGroups} from '../../components/workspace-tools';
+import {DeskService,TaskTools,type Service} from './services';
+import type {OfficeItem} from '../../../lib/desk-microsoft';
 import css from './desk.module.css';
 
 type Serial<T>=T extends Date?string:T extends Array<infer U>?Serial<U>[]:T extends object?{[K in keyof T]:Serial<T[K]>}:T;
@@ -14,6 +17,7 @@ type Inbox=Serial<Awaited<ReturnType<typeof workInbox>>>;
 type Detail=Serial<Awaited<ReturnType<typeof workTask>>>;
 type Plan=Serial<Awaited<ReturnType<typeof planWork>>>;
 type Props={org:string;user:string;orgs:{id:string;name:string;role:string}[];switchOrg:(id:string)=>void;
+ requestResponse?:(path:string,options?:RequestInit)=>Promise<Response>;capture?:()=>()=>boolean;
  request:(path:string,options?:RequestInit)=>Promise<any>};
 const format=(s:string)=>new Date(s).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'});
 const dayKey=(s:string)=>s.slice(0,10);
@@ -32,7 +36,7 @@ const paths:Record<string,string>={
 };
 function Icon({name}:{name:string}){return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>}
 
-export default function Desk({org,user,orgs,switchOrg,request}:Props){
+export default function Desk({org,user,orgs,switchOrg,request,requestResponse,capture}:Props){
  const href=(path:string,values:Record<string,string>={})=>workspaceHref(path,org,values);
  const [folder,setFolder]=useState<Folder>('open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
  const [day,setDay]=useState(''),[sort,setSort]=useState('recent'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[q,setQ]=useState('');
@@ -40,6 +44,8 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
  const [selected,select]=useState(''),[serial,reload]=useState(0),[notice,tell]=useState(''),[failure,fail]=useState('');
  const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>('list');
  const [creating,compose]=useState(false),[tools,launch]=useState(false),[find,filterTools]=useState('');
+ const [service,changeService]=useState<Service|null>(null);
+ const [officeKey,markOffice]=useState(''),[existing,existingId]=useState('');
  const [draft,edit]=useState({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});
  const [list,setList]=useState<{key:string;data:Inbox}|null>(null),[detail,setDetail]=useState<{key:string;data:Detail}|null>(null);
  const [listError,badList]=useState(''),[readError,badRead]=useState('');
@@ -62,7 +68,7 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
  const admin=data?.role==='ADMIN'||data?.role==='OWNER';
  const searchRef=useRef<HTMLInputElement>(null);
  const pane=useRef<HTMLElement>(null);
- useEffect(()=>{if(pane.current)pane.current.scrollTop=0;},[id,creating,tools,notice,failure]);
+ useEffect(()=>{if(pane.current)pane.current.scrollTop=0;},[id,creating,tools,service,notice,failure]);
  useEffect(()=>{try{setFlags(flagList(localStorage.getItem(flagKey)));}catch{tell('Flags will last for this visit.');}},[flagKey]);
  useEffect(()=>{
   const cancel=new AbortController();
@@ -75,14 +81,14 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
  },[request,endpoint,listKey,org,user]);
  useEffect(()=>{
   badRead('');setDetail(null);
-  if(!id||creating||tools)return;
+  if(!id||creating||tools||service)return;
   const cancel=new AbortController();
   request('/api/workspace/work?'+new URLSearchParams({organizationId:org,taskId:id}),{signal:cancel.signal}).then((body:Detail)=>{
    if(body.organizationId!==org||body.task.id!==id)throw Error('Task identity changed. Refresh to continue.');
    if(!cancel.signal.aborted)setDetail({key:detailKey,data:body});
   }).catch(e=>{if(!cancel.signal.aborted)badRead(message(e));});
   return ()=>cancel.abort();
- },[request,detailKey,id,org,creating,tools]);
+ },[request,detailKey,id,org,creating,tools,service]);
  useEffect(()=>{
   function keys(e:KeyboardEvent){
    if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!['INPUT','TEXTAREA','SELECT'].includes((e.target as HTMLElement).tagName)){
@@ -93,13 +99,31 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
  },[]);
  function go(next:Folder,date=''){
   if(busy)return;
-  compose(false);launch(false);setFolder(next);setDay(date);if(next==='calendar')setMonth(date.slice(0,7));select('');setPage(1);setSearch('');setQ('');show('list');fail('');tell('');
+  compose(false);changeService(null);launch(false);setFolder(next);setDay(date);if(next==='calendar')setMonth(date.slice(0,7));select('');setPage(1);setSearch('');setQ('');show('list');fail('');tell('');
  }
  function flag(value:string){
    if(!flags.includes(value)&&flags.length>=100){fail('Remove a flag before adding another. This device can keep 100 flags per workspace.');return;}
    const next=flags.includes(value)?flags.filter(f=>f!==value):[...flags,value];
    setFlags(next);
    try{localStorage.setItem(flagKey,JSON.stringify(next));}catch{tell('Flags will last for this visit.');}
+ }
+ async function fileAction(file:Detail['task']['evidence'][number],decision?:'APPROVED'|'REJECTED',notes=''){
+  if(!requestResponse||!capture||!begin())return;
+  const valid=capture(),url='/api/workspace/evidence/'+encodeURIComponent(file.id);
+  try{
+   if(!decision){
+    const res=await requestResponse(url+'?organizationId='+encodeURIComponent(org));
+    const bytes=await res.blob();
+    if(!valid())return;
+    const local=URL.createObjectURL(bytes),a=document.createElement('a');
+    a.href=local;a.download=file.filename;a.click();setTimeout(()=>URL.revokeObjectURL(local),3000);
+    tell('Download prepared. Check the original before reviewing.');
+   }else{
+    await request(url,{method:'PATCH',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({organizationId:org,decision,notes,version:file.reviewVersion})});
+    if(valid()){tell(decision==='APPROVED'?'File review saved. Check task requirements separately.':'File rejected. Decision recorded.');refresh();}
+   }
+  }catch(e){if(valid())fail(message(e)+' Check the current version before retrying.');}finally{end();}
  }
  async function save(operation:string,payload:Record<string,unknown>|FormData,after?:(result:any)=>void){
   if(!begin())return;
@@ -108,12 +132,26 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
     await request('/api/workspace/work',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,organizationId:org,...payload})});
    if(operation==='preview'){after?.(result);return;}
    if(operation==='create'){
+    markOffice('');
+    if(result.reused){
+     existingId(result.id);tell('Already imported. The original task has been kept.');
+     edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});compose(false);return;
+    }
     setFolder('open');setSearch('');setQ('');setSort('recent');setPage(1);select(result.id);
     compose(false);edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});show('read');
    }
    tell(({create:'Task created.',start:'Task started.',apply:'Changes saved.',file:'File received. Check its scan and review status.'} as Record<string,string>)[operation]);
    refresh();
   }catch(e){fail(message(e)+' Check the saved record before retrying.');}finally{end();}
+ }
+ function openService(next:Service){
+  changeService(next);compose(false);launch(false);show('read');tell('');fail('');
+ }
+ function importItem(item:OfficeItem){
+  if((draft.title||draft.notes||draft.assigneeId||draft.dueDate)&&!window.confirm('Replace the unfinished draft with this selection?'))return;
+  const category={mail:'Outlook',events:'Calendar',files:'SharePoint'}[item.kind];
+  markOffice(item.key);edit({title:item.name,category,notes:'Selected from '+category+(item.date?' · '+item.date+' UTC':''),assigneeId:'',dueDate:''});
+  changeService(null);compose(true);tell('');fail('');
  }
  const members=data?.members??[];
  const ownerOptions=members.map(({user:u})=><option key={u.id} value={u.id}>{u.email}</option>);
@@ -122,12 +160,12 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
  const title=folder==='calendar'?format(day||today):folders[folder];
  const source=task?safeWorkSource(task.sourceUrl):null;
  const references=task?researchLinks(task.title+'\n'+(task.notes||'')):[];
- function pick(value:string){if(busy)return;select(value);show('read');compose(false);launch(false);fail('');tell('');}
+ function pick(value:string){if(busy)return;select(value);show('read');compose(false);changeService(null);launch(false);fail('');tell('');}
  return <div className={css.desk} data-pane={mobile}>
   <header className={css.top}>
-   <button type="button" onClick={()=>{launch(true);compose(false);show('read');}} disabled={busy} aria-label="All workspace tools"><Icon name="tools"/></button>
+   <button type="button" onClick={()=>{changeService(null);launch(true);compose(false);show('read');}} disabled={busy} aria-label="All workspace tools"><Icon name="tools"/></button>
    <b>RegPilot <span>Desk</span></b>
-   <form role="search" onSubmit={e=>{e.preventDefault();if(!busy){setQ(search.trim());setPage(1);select('');show('list');launch(false);compose(false);}}}>
+   <form role="search" onSubmit={e=>{e.preventDefault();if(!busy){setQ(search.trim());setPage(1);select('');show('list');changeService(null);launch(false);compose(false);}}}>
     <button type="submit" aria-label="Search folder"><Icon name="search"/></button>
     <input ref={searchRef} type="search" maxLength={120} aria-label="Search this folder" placeholder={folder==="files"?"Search files and tasks":"Search this folder    /"} disabled={busy} value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value){setQ('');setPage(1);}}}/>
    </form>
@@ -135,20 +173,23 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
    <button aria-label="Refresh desk" disabled={busy} onClick={refresh}><Icon name="refresh"/></button>
   </header>
   <nav className={css.side} aria-label="Desk folders">
-   <button className={css.primary} disabled={!writable||busy} onClick={()=>{compose(true);launch(false);show('read');fail('');tell('');}}><Icon name="add"/>New task</button>
+   <button className={css.primary} disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');fail('');tell('');}}><Icon name="add"/>New task</button>
+   <small>Daily desk</small>
+   {(['report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
+    <Icon name={{report:'tools',monitor:'horizon',office:'open'}[k]}/>{{report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
    <small>Workspace</small>
-   {(Object.keys(folders) as Folder[]).map(key=><button key={key} aria-pressed={folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
+   {(Object.keys(folders) as Folder[]).map(key=><button key={key} aria-pressed={!service&&!creating&&!tools&&folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
       <Icon name={key}/>{folders[key]}<span>{key==='flagged'?flags.length:key==='calendar'||key==='files'?'':data?.counts[key]}</span>
    </button>)}
    <small>Shortcuts</small>
    <a href={href('/horizon')}>Regulatory briefing</a><a href={href('/team/intelligence')}>Impact review</a>
    <a href={href('/team/briefing')}>Reports</a><a href={href('/team/operations')}>Today</a>
-   <button disabled={busy} onClick={()=>{compose(false);launch(true);show('read');}}><Icon name="tools"/>All tools</button>
+   <button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(true);show('read');}}><Icon name="tools"/>All tools</button>
    <p>Private pilot · Use fictional or non-sensitive records.</p>
   </nav>
   <section className={css.list} aria-label="Work list">
    <div className={css.mobile}><button onClick={()=>show('folders')}>Folders</button>
-    <button disabled={!writable||busy} onClick={()=>{compose(true);launch(false);show('read');}}>＋ New task</button></div>
+    <button disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');}}>＋ New task</button></div>
    <div className={css.heading}><h1>{title}</h1>
     <select value={sort} disabled={busy} aria-label="Sort tasks" onChange={e=>{setSort(e.target.value);setPage(1);select('');}}>
      <option value="recent">Latest</option><option value="due">Due date</option>
@@ -169,7 +210,7 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
    {q&&<p>Results for “{q}”</p>}
    {listError?<p role="alert">{listError}</p>:!data?<p role="status">Loading work…</p>:<>
     {!data.items.length&&<p>Nothing in this view. Select another folder or change your search.</p>}
-    {data.items.map(row=><article className={css.item} key={row.id} data-active={row.id===id&&!creating&&!tools}>
+    {data.items.map(row=><article className={css.item} key={row.id} data-active={row.id===id&&!creating&&!tools&&!service}>
      <button type="button" className={css.summary} disabled={busy} onClick={()=>pick(row.id)}>
       <i>{initial(row.ownerName)}</i>
       <span><span className={css.line}><b>{row.ownerName||'Unassigned'}</b><time data-late={row.status!=='COMPLETE'&&dayKey(row.dueDate)<today}>{format(row.dueDate)}</time></span>
@@ -183,13 +224,15 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
    </>}
   </section>
   <main ref={pane} className={css.reader}>
-   <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);launch(false);show('list');}}>‹ Work list</button></div>
+   <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button></div>
    {notice&&<p role="status" className={css.notice}>{notice}</p>}{failure&&<p role="alert" className={css.error}>{failure}</p>}
-   {tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
+   {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
+   {service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
-    creating?<form className={css.form} onSubmit={e=>{e.preventDefault();void save('create',draft);}}>
+    creating?<form className={css.form} onSubmit={e=>{e.preventDefault();void save('create',officeKey?{...draft,officeKey}:draft);}}>
       <h2>New task</h2>
+      {officeKey&&<p className={css.guidance}>Check the title and notes before sharing them with this organisation. A fingerprint prevents duplicate imports. <button type="button" onClick={()=>{markOffice('');edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});}}>Discard selection</button></p>}
       <label>Subject<input required maxLength={160} value={draft.title} onChange={e=>edit({...draft,title:e.target.value})}/></label>
       {data?.membersLimited&&<p>Showing the first 200 eligible team members.</p>}
       <label>Assign to<select required value={draft.assigneeId} onChange={e=>edit({...draft,assigneeId:e.target.value})}><option value="">Choose a team member</option>{ownerOptions}</select></label>
@@ -206,6 +249,7 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
       <button aria-pressed={flags.includes(id)} disabled={busy} onClick={()=>flag(id)}><Icon name="flagged"/>{flags.includes(id)?'Unflag':'Flag'}</button>
       <a href={href('/team/work',{taskId:id})}>Full record ↗</a>
      </div>
+     <TaskTools org={org} task={task}/>
      <p className={css.notes}>{task.notes||'No notes recorded.'}</p>
      {source&&<a href={source} target="_blank" rel="noreferrer">Open source · {new URL(source).hostname} ↗</a>}
      {folder==='horizon'&&<section className={css.guidance}>
@@ -225,11 +269,38 @@ export default function Desk({org,user,orgs,switchOrg,request}:Props){
      </section>}
      {current.canPlan&&<Planning data={current} options={ownerOptions} busy={busy} save={save}/>}
      <section className={css.files}><h3>Evidence · {task.evidence.length}{current.evidenceLimited?'+':''}</h3>
-      {task.evidence.map(f=><a key={f.id} href={href('/team/evidence',{taskId:id,evidenceId:f.id})}>{f.filename} · {f.scanStatus==='CLEAN'?f.reviewStatus.replaceAll('_',' ').toLowerCase():f.scanStatus.replaceAll('_',' ').toLowerCase()}{f.reviewedAt?' · '+format(f.reviewedAt):''} ↗</a>)}
+      {task.evidence.map(f=><div key={f.id+f.reviewVersion}><a href={href('/team/evidence',{taskId:id,evidenceId:f.id})}>{f.filename} · {f.scanStatus==='CLEAN'?f.reviewStatus.replaceAll('_',' ').toLowerCase():f.scanStatus.replaceAll('_',' ').toLowerCase()}{f.reviewedAt?' · '+format(f.reviewedAt):''} ↗</a>
+       {requestResponse&&capture&&f.scanStatus==='CLEAN'&&<details className={css.record}>
+        <summary>{f.canReview?'Inspect and review':'Inspect document'} · version {f.reviewVersion}</summary>
+        <button disabled={busy} className={css.secondary} onClick={()=>void fileAction(f)}>Download verified original</button>
+        <DocumentReader organizationId={org} evidenceId={f.id} request={requestResponse}/>
+        {f.canReview&&<form className={css.decision} onSubmit={e=>{
+         e.preventDefault();const form=new FormData(e.currentTarget),decision=form.get('decision');
+         if(decision==='APPROVED'||decision==='REJECTED')void fileAction(f,decision,String(form.get('notes')||'').trim());
+        }}>
+         <label>Decision<select required name="decision" defaultValue=""><option value="" disabled>Choose an outcome</option><option value="APPROVED">Approve file</option><option value="REJECTED">Reject file</option></select></label>
+         <label>Review rationale<textarea required rows={3} name="notes" minLength={20} maxLength={800} placeholder="Explain the decision in 20–800 characters"/></label>
+         <label><input required type="checkbox"/> I reviewed this original and confirm my decision.</label>
+         <button className={css.primary} disabled={busy}>Save independent review</button>
+        </form>}
+       </details>}
+      </div>)}
       {writable&&task.status!=='COMPLETE'&&<form onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);form.set('organizationId',org);form.set('obligationId',id);form.set('reuseExactUpload','true');void save('file',form);}}>
        <input type="file" aria-label="Choose PDF or Word evidence" required name="file" accept=".pdf,.docx" disabled={busy}/><button disabled={busy}>Attach evidence</button>
       </form>}
      </section>
+     {current.sourceObservations&&<section className={css.guidance}>
+      <strong>Connected evidence</strong>
+      {current.sourceObservations.items.slice(0,3).map((r,i)=><details key={r.runId} open={i===0}>
+       <summary>{format(r.capturedAt)} · {r.exceptionCount} of {r.checkCount} need review</summary>
+       {r.exceptions.map((c,k)=><p key={k}><b>{c.status} · {c.label}</b><br/>{c.nextStep}</p>)}
+       {r.changes.map((c,k)=><p key={k}>{c.label} · {c.before===c.after?'Value changed':c.before+' → '+c.after}</p>)}
+       {(r.exceptionCount>r.exceptions.length||r.changeCount>r.changes.length)&&<small>Partial list. Inspect the full record for all checks.</small>}
+      </details>)}
+      {!current.sourceObservations.items.length&&<p>No verified reading is linked to this task.</p>}
+      {current.sourceObservations.unavailable>0&&<p role="alert">Some linked readings could not be verified.</p>}
+      <button className={css.secondary} onClick={()=>openService('monitor')}>Check current readings</button>
+     </section>}
      <TaskProgress data={current} canInvite={admin}/>
      <CompletionPanel organizationId={org} taskId={id} currentStatus={task.status} busy={busy} request={request} beginAction={begin} endAction={end} onStatusChanged={refresh} onCompleted={()=>{tell('Task completed.');refresh();}}/>
      <details><summary>Activity history</summary>{current.history.map(event=><p key={event.id}>{format(event.createdAt)} · {event.action.replaceAll('_',' ')}</p>)}{current.historyLimited&&<small>Showing the latest 30 events.</small>}</details>

@@ -31,7 +31,10 @@ export async function POST(request:Request){
   if(typeof body.operation!=='string'||!['preview','apply','start','create'].includes(body.operation))return reply({error:'Choose preview, apply, start or create'},400);
   const {organizationId,operation,...input}=body;
   const ctx=await authorisedWorkspaceContext(request,organizationId,['start','create'].includes(operation)?['OWNER','ADMIN','EDITOR']:['OWNER','ADMIN']);
-  if(operation==='create')return reply(await createWork(ctx,input),201);
+  if(operation==='create'){
+    const {officeKey,...fields}=input;
+    return reply(await createWork(ctx,fields,officeKey),201);
+  }
   return reply(operation==='start'?await startWork(ctx,input):await planWork(ctx,input,operation==='apply'));
  }catch(error){return failure(error);}
 }

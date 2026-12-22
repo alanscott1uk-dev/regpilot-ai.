@@ -53,6 +53,10 @@ export function interpretationConflict(text:string,main:{quote:string;start:numb
   if(draft.kind==='recommendation'&&(s.prohibition||s.exemption||s.duty||action.duty||action.prohibition))return 'recommendation conflicts with source or action';
   if(draft.kind==='exemption'&&(s.prohibition||action.duty||action.prohibition||(!s.exemption&&!s.conditional&&(s.duty||s.advice))))return 'exemption conflicts with source or action';
   const numbers=(t:string)=>t.toLowerCase().match(/(?:[£$€]\s*)?\b\d+(?:[.,:/-]\d+)*(?:\s*%|\s+(?:working |business |calendar )?(?:minutes?|hours?|days?|weeks?|months?|years?)\b)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirty|sixty|ninety)\s+(?:working |business |calendar )?(?:hours?|days?|weeks?|months?|years?)\b/g)??[];
+  // Individual numerals do not distinguish 1 June from 1 July with the same year.
+  const dates=(t:string)=>t.toLowerCase().replace(/\s+/g,' ').match(/\b(?:\d{1,2}(?:st|nd|rd|th)? )?(?:january|february|march|april|may|june|july|august|september|october|november|december) (?:\d{1,2},? )?\d{4}\b/g)??[];
+  const supportedDates=new Set([main,...citations].flatMap(c=>dates(c.quote)));
+  if([draft.action,draft.subject,draft.applicabilityReason].some(v=>dates(v).some(d=>!supportedDates.has(d))))return 'unsupported calendar date';
   const cited=new Set([main,...citations].flatMap(c=>numbers(c.quote)));
   if(numbers([draft.action,draft.subject,draft.applicabilityReason].join(' ')).some(n=>!cited.has(n)))return 'unsupported figure or time period';
   return null;

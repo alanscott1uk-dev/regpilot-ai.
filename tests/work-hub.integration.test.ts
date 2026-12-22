@@ -109,6 +109,17 @@ test('work hub: full-list paging, tenant isolation, private metadata, atomic rev
   const newTask={title:'Fictional newly assigned work',category:'Quality',notes:'Created in the connected work hub',dueDate:'2026-12-01',assigneeId:editor.userId};
   await assert.rejects(()=>createWork(viewer,newTask),(e:any)=>e.status===403);
   await assert.rejects(()=>createWork(owner,{...newTask,assigneeId:outside.userId}),(e:any)=>e.status===409);
+  const previousSetup=process.env.REGPILOT_DESK_MICROSOFT;
+  try{
+   const key='a'.repeat(64);
+   process.env.REGPILOT_DESK_MICROSOFT=JSON.stringify({[owner.organizationId]:{tenant:randomUUID(),client:randomUUID()}});
+   await assert.rejects(()=>createWork(viewer,newTask,key),(e:any)=>e.status===403);
+   await assert.rejects(()=>createWork(outside,newTask,key),(e:any)=>e.status===403);
+   await assert.rejects(()=>createWork(owner,newTask,'raw mail content'));
+   const imports=await Promise.all([createWork(editor,newTask,key),createWork(owner,newTask,key)]);
+   assert.equal(imports[0].id,imports[1].id);
+   assert.equal(await db.auditEvent.count({where:{organizationId:ids[0],entityId:imports[0].id,action:'obligation.created'}}),1);
+  }finally{if(previousSetup===undefined)delete process.env.REGPILOT_DESK_MICROSOFT;else process.env.REGPILOT_DESK_MICROSOFT=previousSetup;}
   const created=await createWork(editor,newTask),createdRow=await db.obligation.findUniqueOrThrow({where:{id:created.id}});
   assert.equal(createdRow.assigneeId,editor.userId);assert.equal(createdRow.ownerName,users[1].email);assert.equal(createdRow.status,'OPEN');
   assert.equal(await db.auditEvent.count({where:{organizationId:ids[0],entityId:created.id,action:'obligation.created'}}),1);
@@ -172,7 +183,12 @@ test('task handoff retains content review after file approval and advances only 
   assert.equal(regulatory.items[0].id,taskId);
   assert.equal((await workTask(maker,taskId)).workflow.stage,'EVIDENCE_REQUIRED');
   const file=await createEvidence(uploader,taskId,'fictional-training.pdf',fixturePdf([['FICTIONAL TRAINING RECORD',record]]),{storage:store,scan});
-  assert.equal((await workTask(reviewer,taskId)).workflow.stage,'FILE_REVIEW');
+  const pendingView=await workTask(reviewer,taskId);
+  assert.equal(pendingView.workflow.stage,'FILE_REVIEW');
+  assert.equal(pendingView.task.evidence[0].canReview,true);
+  assert.equal((await workTask(uploader,taskId)).task.evidence[0].canReview,false);
+  assert.equal((await workTask(viewer,taskId)).task.evidence[0].canReview,false);
+  assert.equal('uploadedById' in pendingView.task.evidence[0],false);
   assert.equal((await workTask(uploader,taskId)).workflow.actor,'teammate');
   assert.equal((await workInbox(reviewer,query)).total,1);
   assert.equal((await workInbox(uploader,query)).total,0,'uploaders cannot review their own files');

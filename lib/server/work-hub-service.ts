@@ -1,3 +1,4 @@
+import {officeRegistration} from './desk-config';
 import type {DeskQuery} from "../work-desk";
 import {reviewScope} from './review-capacity';
 import {Prisma} from '@prisma/client';
@@ -141,7 +142,7 @@ export async function workTask(ctx:AuthorizedContext,id:string) {
  return db.$transaction(async tx=>{
   const actor=await requireMember(tx,ctx);
   const record=await tx.obligation.findFirst({where:{id,organizationId:ctx.organizationId},select:{...taskSelect(ctx.organizationId),notes:true,sourceUrl:true,sourceCheckedAt:true,createdAt:true,completedAt:true,completionException:true,completionRationale:true,
-   evidence:{where:{organizationId:ctx.organizationId},orderBy:[{createdAt:'desc'},{id:'desc'}],take:51,select:{id:true,filename:true,scanStatus:true,reviewStatus:true,createdAt:true,reviewedAt:true}},
+   evidence:{where:{organizationId:ctx.organizationId},orderBy:[{createdAt:'desc'},{id:'desc'}],take:51,select:{id:true,filename:true,scanStatus:true,reviewStatus:true,reviewVersion:true,uploadedById:true,createdAt:true,reviewedAt:true}},
    assuranceAssessments:{where:{organizationId:ctx.organizationId},orderBy:{createdAt:'desc'},take:10,select:{id:true,status:true,validUntil:true,createdAt:true}},
    intelligenceDecisions:{where:{organizationId:ctx.organizationId},orderBy:{createdAt:'desc'},take:10,select:{id:true,decision:true,createdAt:true,run:{select:{snapshot:{select:{id:true,title:true,url:true,sourceId:true,lastCheckedAt:true,version:true}}}}}}
   }});
@@ -173,7 +174,9 @@ export async function workTask(ctx:AuthorizedContext,id:string) {
     progress.assessment.current=checked.valid;progress.assessment.reason=checked.reason;
    }else if(!assessment){progress.assessment.current=false;progress.assessment.reason='The saved assessment is unavailable. Refresh its task context.';}
   }
-  return {sourceObservations,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50)},evidenceLimited:evidence.length>50,history:history.slice(0,30),historyLimited:history.length>30,
+  return {sourceObservations,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50).map(({uploadedById,...f})=>({
+    ...f,canReview:isAdmin&&!!uploadedById&&uploadedById!==ctx.userId&&f.scanStatus==='CLEAN'&&f.reviewStatus==='PENDING_REVIEW'
+   }))},evidenceLimited:evidence.length>50,history:history.slice(0,30),historyLimited:history.length>30,
    relatedRisks,relatedRisksLimited:riskLinks.length>10,
    relatedQualityCases,relatedQualityCasesLimited:qualityLinks.length>10,
    reviewKinds:{files:observed.reviewableFiles,assessments:!!observed.reviewId},planningBlocked:planningBlock(task),canPlan:isAdmin&&!planningBlock(task),canStart:WRITER.includes(actor.role)&&task.status==='OPEN'&&!planningBlock(task),workflow:taskWorkflow(safeTask,ctx.organizationId,progress)};
@@ -230,15 +233,23 @@ export async function startWork(ctx:AuthorizedContext,input:unknown) {
  });
 }
 
-export async function createWork(ctx:AuthorizedContext,input:unknown) {
+export async function createWork(ctx:AuthorizedContext,input:unknown,office?:unknown) {
  const task=parseWorkCreate(input);
  return transaction(ctx,async tx=>{
   await requireMember(tx,ctx,WRITER);
+  let automationKey:string|null=null;
+  if(office!==undefined){
+   if(!officeRegistration(ctx.organizationId))throw new IntelligenceError('Microsoft imports are disabled for this organisation.',403);
+   if(typeof office!=='string'||!/^[a-f0-9]{64}$/.test(office))throw new IntelligenceError('Invalid source fingerprint.');
+   automationKey='ms:'+hashValue({office,org:ctx.organizationId}).slice(0,60);
+   const prior=await tx.obligation.findUnique({where:{organizationId_automationKey:{organizationId:ctx.organizationId,automationKey}},select:{id:true,title:true}});
+   if(prior)return {...prior,reused:true};
+  }
   let assignee;
   try{assignee=await requireMember(tx,{...ctx,userId:task.assigneeId},WRITER);}
   catch(error){if(error instanceof IntelligenceError)throw new IntelligenceError('Choose a current approved workspace assignee.',409);throw error;}
-  const created=await tx.obligation.create({data:{organizationId:ctx.organizationId,title:task.title,category:task.category,notes:task.notes,assigneeId:task.assigneeId,ownerName:assignee.email,dueDate:new Date(task.dueDate+'T00:00:00.000Z')},select:{id:true,title:true}});
-  await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,entityType:'Obligation',entityId:created.id,action:'obligation.created',details:{title:task.title,assigneeId:task.assigneeId,dueDate:task.dueDate,via:'work_hub'}}});
+  const created=await tx.obligation.create({data:{organizationId:ctx.organizationId,automationKey,title:task.title,category:task.category,notes:task.notes,assigneeId:task.assigneeId,ownerName:assignee.email,dueDate:new Date(task.dueDate+'T00:00:00.000Z')},select:{id:true,title:true}});
+  await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,entityType:'Obligation',entityId:created.id,action:'obligation.created',details:{title:task.title,assigneeId:task.assigneeId,dueDate:task.dueDate,via:automationKey?'microsoft_user_selection':'work_hub'}}});
   return created;
  });
 }

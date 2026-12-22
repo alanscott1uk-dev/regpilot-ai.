@@ -1,3 +1,4 @@
+import {resilientRead} from './horizon-reserve';
 import {observationIssue,snapshotOf} from '../horizon/briefing';
 import {unstable_cache} from 'next/cache';
 import {gzipSync,gunzipSync} from 'node:zlib';
@@ -24,6 +25,9 @@ export async function readPublicHorizon():Promise<HorizonReport>{
   const data=await readPreview(commit);
   return validateReport(JSON.parse(gunzipSync(Buffer.from(data,'base64'),{maxOutputLength:MAX_REPORT_BYTES}).toString('utf8')));
  }
+ return resilientRead(readPublishedHorizon);
+}
+export async function readPublishedHorizon(){
  // The data branch is the durable snapshot. Read it afresh so platform cache
  // revalidation cannot hide a successfully published collection from the UI.
  const raw=await boundedJson(PUBLIC_HORIZON_URL,fetch,MAX_REPORT_BYTES,'no-store');

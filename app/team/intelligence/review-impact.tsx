@@ -47,6 +47,33 @@ export function ImpactDetails({data,props}:{data:ReviewImpact;props:Props}){
      <small>Current · {data.sourceHash}</small>
      {data.previousHash&&<small>Previous · {data.previousHash}</small>}
    </details>
+   <details open={data.cross.matches.length>0}>
+    <summary>Compare other publications · {data.cross.matches.length} shown</summary>
+    <p>Checked {data.cross.checked} current, independently reviewed sources. Withheld {data.cross.withheld} unverified or outdated captures.
+     {data.cross.limited?' Limited to the latest 16 other publications.':''}
+     {data.cross.more?' Only the first five matches are shown.':''}</p>
+    <small>Shared wording suggests what to inspect. Missing matches cannot rule out an obligation.</small>
+    {data.cross.matches.map(doc=><section className={css.control} key={doc.url}>
+     <a href={doc.url} target="_blank" rel="noreferrer">{doc.title} ↗</a>
+     <small>Checked {doc.checkedAt.slice(0,10)} · {doc.hash.slice(0,12)}</small>
+     {doc.ambiguous&&<strong>Multiple possible readings{doc.more?' · first two shown':''}</strong>}
+     {doc.passages.map(p=><div key={p.start}><p>{p.quote}</p><b>{p.reasons.join(' · ')||'Related wording'}</b>
+      <small>Characters {p.start+1}–{p.end} · Shared terms · {p.shared.join(', ')}</small></div>)}
+    </section>)}
+   </details>
+   {data.cross.interpretations.length>0&&<details open>
+    <summary>Related AI interpretations · same business profile</summary>
+    <p>Shared control themes can reveal related instructions written in different words. Check the subject, territory, exceptions and dates before applying a rule.</p>
+    {data.cross.interpretations.map(i=><section className={css.control} key={i.url+i.start}>
+     <a href={i.url} target="_blank" rel="noreferrer">{i.title} ↗</a>
+     <small>{i.shared.join(' · ')} · {i.different?'Different instruction types':'Shared instruction type'}</small>
+     <p><b>Source</b> · {i.quote}</p>
+     <p><b>Unverified draft</b> · {i.subject} · {i.action}</p>
+     {i.conditions.map((text,n)=><p key={n}>Condition or exception · {text}</p>)}
+     <small>Characters {i.start+1}–{i.end} · {i.hash.slice(0,12)}</small>
+    </section>)}
+    {data.cross.extraInterpretations&&<small>Showing four related drafts.</small>}
+   </details>}
    <h4>Controls in this workspace</h4>
    {!data.matches.length?<p>No active control from an accepted programme matched these themes. Check the control register manually.</p>:
     <p>These controls share a theme. Verify scope and test procedures before reusing evidence.</p>}
