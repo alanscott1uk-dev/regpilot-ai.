@@ -104,11 +104,20 @@ export async function getIntelligenceWorkspace(ctx:AuthorizedContext) {
     db.regulatorySnapshot.findMany({where:{organizationId:ctx.organizationId},orderBy:{firstCapturedAt:"desc"},distinct:["sourceId"],take:30,select:{id:true,sourceId:true,title:true,lastCheckedAt:true,reviewStatus:true}}),
     db.membership.findMany({where:{organizationId:ctx.organizationId,role:{in:['OWNER','ADMIN','EDITOR']}},orderBy:{userId:'asc'},take:201,select:{role:true,user:{select:{id:true,email:true}}}})
   ]);
+  // The same passage can occur in both the semantic and the rules analysis.
+  // Retain its actual decision provenance even if the other run fell outside the display window.
+  const related=runs.length?await db.intelligenceDecision.findMany({
+    where:{organizationId:ctx.organizationId,run:{OR:runs.map(r=>({snapshotId:r.snapshotId,profileVersion:r.profileVersion}))}},
+    select:{candidateKey:true,decision:true,rationale:true,obligationId:true,runId:true,
+      run:{select:{snapshotId:true,profileVersion:true}}},orderBy:[{createdAt:'desc'},{id:'desc'}]
+  }):[];
   return {profile,members:members.slice(0,200).filter(m=>allowedEmail(m.user.email,process.env.REGPILOT_AI_ALLOWED_EMAILS)),membersLimited:members.length>200,sources:snapshots.map(s=>({...s,stale:Date.now()-s.lastCheckedAt.getTime()>7*86400000})),
     runs:runs.map(run=>({
       ...run,result:hashValue(run.result)===run.resultHash ? run.result : null,
       integrityValid:hashValue(run.result)===run.resultHash,
       stale:profile?.version!==run.profileVersion||snapshots.find(s=>s.sourceId===run.snapshot.sourceId)?.id!==run.snapshotId,
+      passageDecisions:related.filter(d=>d.runId!==run.id&&d.run.snapshotId===run.snapshotId&&d.run.profileVersion===run.profileVersion)
+        .map(({runId,candidateKey,decision,rationale,obligationId})=>({runId,candidateKey,decision,rationale,obligationId})),
       decisions:run.decisions.map(d=>({...d,obligation:d.obligation ? {id:d.obligation.id,title:d.obligation.title,status:d.obligation.status,evidence:evidenceReadiness(d.obligation.evidence)} : null}))
     }))};
 }
@@ -124,7 +133,8 @@ export async function getSourceImpact(ctx:AuthorizedContext){
     return [{taskId:d.obligation.id,title:d.obligation.title,status:d.obligation.status,evidenceFiles:d.obligation._count.evidence,sourceTitle:current.title,sourceUrl:current.url,previousHash:d.run.snapshot.contentHash,currentHash:current.contentHash}];
   }),limitReached:affected.length>100};
 }
-export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{candidateKey:string;decision:string;rationale:string;ownerName?:string;assigneeId?:string;dueDate?:string;title?:string;mapping?:{controlId:string;version:number;rationale:string}}) {
+export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{candidateKey:string;decision:string;rationale:string;ownerName?:string;assigneeId?:string;dueDate?:string;title?:string;mapping?:{controlId:string;version:number;rationale:string}},
+  verifyPlan?:(tx:Prisma.TransactionClient)=>Promise<{notes:string;record:Prisma.InputJsonObject}>) {
   requireRole(ctx,true);uuid(runId);
   if(!/^[a-f0-9]{64}$/.test(input.candidateKey)||!["ACCEPTED","DISMISSED"].includes(input.decision))throw new IntelligenceError("Choose a valid recommendation and decision");
   if(typeof input.rationale!=="string"||input.rationale.trim().length<20||input.rationale.length>800)throw new IntelligenceError("Explain your decision in 20 to 800 characters");
@@ -153,13 +163,16 @@ export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{
     const result=run.result as unknown as Analysis;
     const candidate=result.candidates.find(c=>c.key===input.candidateKey);
     if(!candidate||run.snapshot.bodyText.slice(candidate.start,candidate.end)!==candidate.quote)throw new IntelligenceError("Candidate is not supported by the saved source",409);
-    const recorded=await tx.intelligenceDecision.findUnique({where:{runId_candidateKey:{runId,candidateKey:input.candidateKey}}});
-    if(recorded)throw new IntelligenceError("This recommendation has already been decided",409);
+    const recorded=await tx.intelligenceDecision.findFirst({where:{organizationId:ctx.organizationId,candidateKey:input.candidateKey,
+      run:{snapshotId:run.snapshotId,profileVersion:run.profileVersion}},select:{id:true}});
+    if(recorded)throw new IntelligenceError("This passage already has a decision for this source and business profile. Refresh the inbox.",409);
     const [profile,latest]=await Promise.all([
       tx.businessProfile.findUnique({where:{organizationId:ctx.organizationId}}),
-      tx.regulatorySnapshot.findFirst({where:{organizationId:ctx.organizationId,sourceId:run.snapshot.sourceId},orderBy:{firstCapturedAt:"desc"}})
+      tx.regulatorySnapshot.findFirst({where:{organizationId:ctx.organizationId,sourceId:run.snapshot.sourceId},orderBy:[{firstCapturedAt:"desc"},{id:"desc"}]})
     ]);
     if(profile?.version!==run.profileVersion||latest?.id!==run.snapshotId)throw new IntelligenceError("Source or business profile changed. Generate a fresh analysis.",409);
+    // Desk approvals re-read all referenced records in this transaction before writing.
+    const plan=verifyPlan?await verifyPlan(tx):undefined;
     let obligationId:string|null=null;
     if(input.decision==="ACCEPTED") {
       let ownerName=input.ownerName?.trim()||'';
@@ -172,7 +185,7 @@ export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{
       const duplicate=await tx.obligation.findUnique({where:{organizationId_originKey:{organizationId:ctx.organizationId,originKey:candidate.key}}});
       if(duplicate)throw new IntelligenceError("This source passage already has a task. Review the existing team task instead.",409);
       const task=await tx.obligation.create({data:{organizationId:ctx.organizationId,title:input.title!.trim(),ownerName,assigneeId:input.assigneeId||null,dueDate:dueDate!,category:"Regulatory follow-up",sourceUrl:run.snapshot.url,sourceCheckedAt:run.snapshot.lastCheckedAt,originKey:candidate.key,
-        notes:("Human-reviewed follow-up, not a legal compliance verdict. "+rationale).slice(0,500)}});
+        notes:plan?.notes??("Human-reviewed follow-up, not a legal compliance verdict. "+rationale).slice(0,500)}});
       obligationId=task.id;
       if(mapping){
         const control=await tx.managedControl.findFirst({where:{organizationId:ctx.organizationId,id:mapping.controlId,
@@ -182,7 +195,7 @@ export async function decideCandidate(ctx:AuthorizedContext,runId:string,input:{
       }
     }
     const decision=await tx.intelligenceDecision.create({data:{organizationId:ctx.organizationId,runId,candidateKey:input.candidateKey,decision:input.decision,rationale,reviewerId:ctx.userId,obligationId}});
-    await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:"intelligence.candidate_"+input.decision.toLowerCase(),entityType:"IntelligenceDecision",entityId:decision.id,details:{runId,candidateKey:candidate.key,resultHash:run.resultHash,snapshotId:run.snapshotId,sourceHash:run.snapshot.contentHash,profileVersion:run.profileVersion,obligationId,...(mapping?{controlId:mapping.controlId,controlVersion:mapping.version}:{}),assigneeId:input.decision==='ACCEPTED'?input.assigneeId||null:null}}});
+    await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,action:"intelligence.candidate_"+input.decision.toLowerCase(),entityType:"IntelligenceDecision",entityId:decision.id,details:{runId,candidateKey:candidate.key,resultHash:run.resultHash,snapshotId:run.snapshotId,sourceHash:run.snapshot.contentHash,profileVersion:run.profileVersion,obligationId,...(plan?{actionReview:plan.record}:{}),...(mapping?{controlId:mapping.controlId,controlVersion:mapping.version}:{}),assigneeId:input.decision==='ACCEPTED'?input.assigneeId||null:null}}});
     return decision;
   });
 }

@@ -8,6 +8,7 @@ import {DocumentReader} from '../evidence/document-reader';
 import {CompletionPanel} from '../work/completion-panel';
 import {TaskProgress} from '../work/task-progress';
 import {searchTools,toolGroups} from '../../components/workspace-tools';
+import {ActionReceipt} from './action-review';
 import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
 import type {OfficeItem} from '../../../lib/desk-microsoft';
@@ -229,7 +230,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button></div>
    {notice&&<p role="status" className={css.notice}>{notice}</p>}{failure&&<p role="alert" className={css.error}>{failure}</p>}
    {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
-   {service==='morning'?<Morning key={generation} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
+   {service==='morning'?<Morning key={generation} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
      openFolder={go} updated={refresh} openTask={value=>{go('open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
@@ -255,6 +256,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
      <TaskTools org={org} task={task}/>
      <p className={css.notes}>{task.notes||'No notes recorded.'}</p>
      {source&&<a href={source} target="_blank" rel="noreferrer">Open source · {new URL(source).hostname} ↗</a>}
+     {admin&&task.intelligenceDecisions?.length>0&&<ActionReceipt org={org} taskId={task.id} request={request} requestResponse={requestResponse}/>}
      {folder==='horizon'&&<section className={css.guidance}>
       <strong>Check applicability</strong>
       <p>{!source?'Source link missing. ':task.sourceCheckedAt?'Source checked '+format(task.sourceCheckedAt)+'. ':'Check the current publication. '}

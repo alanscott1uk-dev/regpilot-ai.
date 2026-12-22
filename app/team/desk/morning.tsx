@@ -3,10 +3,11 @@ import {useEffect,useRef,useState} from 'react';
 import type {morningDesk} from '../../../lib/server/morning-service';
 import type {Priority} from '../../../lib/horizon/morning';
 import {workspaceHref} from '../../../lib/client/workspace-context';
+import {ActionReview} from './action-review';
 import css from './desk.module.css';
 
 type Brief=Awaited<ReturnType<typeof morningDesk>>;
-export type DailyProps={org:string;writable:boolean;counts:Record<string,number|undefined>;
+export type DailyProps={org:string;admin?:boolean;requestResponse?:(path:string,init?:RequestInit)=>Promise<Response>;writable:boolean;counts:Record<string,number|undefined>;
  request:(path:string,init?:RequestInit)=>Promise<any>;openFolder:(folder:'review'|'overdue'|'gaps')=>void;
  members:{user:{id:string;email:string}}[];openTask:(id:string)=>void;updated:()=>void};
 const endpoint='/api/workspace/desk/morning';
@@ -38,6 +39,7 @@ export function Morning(props:DailyProps){
    {([['overdue','Overdue'],['review','For review'],['gaps','Evidence gaps']] as const).map(([k,label])=>
     <button key={k} onClick={()=>props.openFolder(k)}><b>{props.counts[k]??'…'}</b>{label}</button>)}
   </div>
+  {props.admin&&<ActionReview key={org} {...props}/>}
   {saved.length>0&&<div role="status" className={css.notice}><strong>{saved.filter(s=>!s.reused).length} created · {saved.filter(s=>s.reused).length} already recorded</strong>
    {saved.map(s=><div key={s.id}><button onClick={()=>props.openTask(s.id)}>Open task · {s.title} →</button></div>)}</div>}
   {failure?<p role="alert">{failure} <button className={css.secondary} onClick={()=>refresh(n=>n+1)}>Try again</button></p>:

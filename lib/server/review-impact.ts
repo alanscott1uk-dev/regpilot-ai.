@@ -1,3 +1,4 @@
+import type {Prisma} from '@prisma/client';
 import {crossPublication} from './cross-publication';
 import {z} from 'zod';
 import {officialSourceUrl} from '../regulatory-sources.mjs';
@@ -16,7 +17,10 @@ function intact(text:string,hash:string){
 // All evidence joins happen on the server. No workspace material goes to an AI provider.
 export async function reviewImpact(ctx:AuthorizedContext,runId:string,key:string){
   if(!z.uuid().safeParse(runId).success||!/^[a-f0-9]{64}$/.test(key))throw new IntelligenceError('Choose a saved recommendation.');
-  return transaction(ctx,async tx=>{
+  return transaction(ctx,async tx=>(await impactInTransaction(tx,ctx,runId,key)).impact);
+}
+
+export async function impactInTransaction(tx:Prisma.TransactionClient,ctx:AuthorizedContext,runId:string,key:string){
     await requireMember(tx,ctx);
     const organizationId=ctx.organizationId;
     const run=await tx.intelligenceRun.findFirst({where:{id:runId,organizationId},include:{snapshot:true}});
@@ -72,12 +76,12 @@ export async function reviewImpact(ctx:AuthorizedContext,runId:string,key:string
     }
     const cross=await crossPublication(tx,organizationId,s.sourceId,candidate,stale?null:run.profileVersion);
     if(cross.interpretations.some(i=>i.different)||cross.matches.some(m=>m.passages.some(p=>p.reasons.length)))warnings.push('Other publications contain qualifications or differences. Check scope and timing before accepting this suggestion.');
-    return {cross,runId,key,stale,existing,matches,moreControls:controls.length>8,warnings,
+    const impact={cross,runId,key,stale,existing,matches,moreControls:controls.length>8,warnings,
       before:s.bodyText.slice(Math.max(0,candidate.start-240),candidate.start),
       after:s.bodyText.slice(candidate.end,candidate.end+240),
       quote:candidate.quote,sourceUrl:s.url,sourceTitle:s.title,sourceHash:s.contentHash,
       currentLanguage,priorLanguage,comparison,previousInvalid:!!previous&&!usablePrevious,
       previousHash:usablePrevious?.contentHash??null,previousAt:usablePrevious?.firstCapturedAt.toISOString()??null};
-  });
+    return {impact,run,candidate};
 }
 export type ReviewImpact=Awaited<ReturnType<typeof reviewImpact>>;

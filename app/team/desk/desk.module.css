@@ -138,3 +138,36 @@
 .check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
 .check input{width:18px;height:18px;margin:2px 0 0;flex-shrink:0;accent-color:var(--blue)}
 @media(max-width:410px){.desk .dayStats button{padding:8px;font-size:12px}.desk .mobile button{padding:8px;font-size:13px}.plan{padding:10px}}
+
+.proposals{margin:20px 0 24px;border:1px solid #cadbed;border-radius:12px;overflow-wrap:anywhere;container-type:inline-size}
+.proposalHead,.proposalRow,.proposals footer,.reviewBlock,.proposals>form,.proposals>p{padding:14px clamp(12px,3.5cqi,22px)}
+.proposalHead{background:#eef5fd;border-radius:12px 12px 0 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.proposalHead h3{margin:0;font-size:16px;letter-spacing:-.2px}
+.proposalHead h3 span{display:inline-block;margin-left:8px;min-width:22px;border-radius:15px;background:#174d92;color:white;font-size:12px;text-align:center;padding:2px 6px;vertical-align:middle}
+.proposalHead button,.proposals footer a{color:var(--blue);font-weight:600}
+.proposalRow,.reviewBlock,.proposals footer,.proposals>form{border-top:1px solid var(--edge)}
+.proposalRow{display:grid;gap:5px;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:14px}
+.proposalRow p,.proposalRow strong,.proposalRow small{grid-column:1;margin:0}
+.proposalRow button{grid-column:2;grid-row:1/5;justify-self:start}
+.proposalRow p,.proposals footer,.proposals .form small,.proof small{color:var(--muted);font-size:13px}
+.proposals footer a,.proof small{display:block;margin-top:6px}
+.proposals :is(.proposalRow,.reviewBlock)>small,.proposals legend{color:#225480;font-size:12px;font-weight:700;letter-spacing:.025em}
+.reviewBlock h4{font-size:16px;margin:8px 0 12px}
+.reviewBlock details{margin:12px 0}
+.reviewBlock blockquote{border-left:3px solid #6396cc;padding:7px 12px;background:#f3f7fc;margin:12px 0;font-size:15px;line-height:1.6}
+.controlChoice{display:grid;gap:6px;margin-top:8px}
+.controlChoice select{max-width:100%;min-width:0;padding:10px;border:1px solid #b9c8dc;border-radius:7px}
+.caution,.draftNote{background:#fff6e4;color:#714411;padding:12px 14px;border-radius:9px;font-size:13px;margin:12px 0}
+ul.caution{padding-left:28px}
+.caution li+li{margin-top:5px}
+.draftNote{background:#edf7f5;color:#145b51}
+.draftNote p{margin:6px 0}
+.proof{padding:12px;border:1px solid var(--edge);border-radius:8px;margin:9px 0}
+.proof label,.proposals .form label.verify{display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-weight:600}
+.proposals input[type=checkbox]{flex:none;accent-color:var(--blue);width:17px;height:17px;margin:2px 0 0}
+.proposals .form textarea{resize:vertical;line-height:1.5}
+.proposals .form small{margin-top:-9px}
+@container (max-width:420px){
+ .proposalRow{grid-template-columns:minmax(0,1fr)}
+ .proposalRow button{grid-column:1;grid-row:auto;margin-top:6px}
+}
