@@ -171,3 +171,20 @@ ul.caution{padding-left:28px}
  .proposalRow{grid-template-columns:minmax(0,1fr)}
  .proposalRow button{grid-column:1;grid-row:auto;margin-top:6px}
 }
+
+.weekNav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:16px 0}
+.weekNav select,.weekNav input{padding:7px;border:1px solid #b9c8dc;border-radius:7px;background:white;max-width:100%}
+.timeSummary{padding:20px;border-radius:12px;background:#102f53;color:#f5faff;margin:18px 0}
+.timeSummary small{color:#bce2ff;font-weight:600}
+.timeSummary strong{display:block;font-size:clamp(22px,2.5vw,32px);line-height:1.2;margin:8px 0}
+.timeSummary p{margin:8px 0}
+.timeSummary div{font-size:13px;color:#ffdfa3}
+.timeBars{padding:4px 16px 12px;border:1px solid var(--edge);border-radius:12px}
+.timeBars h3{font-size:15px}
+.timeBars>div>p{display:flex;justify-content:space-between;margin:12px 0 5px}
+.timeBars>div>div{height:13px;background:#f0f5fa;border-radius:5px;overflow:hidden}
+.timeBars i{display:block;height:100%;background:#65819c;border-radius:5px}
+.timeBars>div:nth-of-type(2) i{background:#087e74}
+.timeBars>p{font-size:13px;margin:11px 0 0}
+.form label.timerConfirm{display:flex;align-items:flex-start;gap:9px}
+.form label.timerConfirm input{width:17px;height:17px;flex:none;accent-color:var(--blue)}

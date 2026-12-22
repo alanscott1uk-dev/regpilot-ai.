@@ -9,6 +9,7 @@ import {CompletionPanel} from '../work/completion-panel';
 import {TaskProgress} from '../work/task-progress';
 import {searchTools,toolGroups} from '../../components/workspace-tools';
 import {ActionReceipt} from './action-review';
+import {TaskTimer,WeeklyPanel} from './weekly';
 import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
 import type {OfficeItem} from '../../../lib/desk-microsoft';
@@ -46,7 +47,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  const [selected,select]=useState(''),[serial,reload]=useState(0),[notice,tell]=useState(''),[failure,fail]=useState('');
  const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>(startWithDay?'read':'list');
  const [creating,compose]=useState(false),[tools,launch]=useState(false),[find,filterTools]=useState('');
- const [service,changeService]=useState<Service|'morning'|null>(startWithDay?'morning':null);
+ const [service,changeService]=useState<Service|'morning'|'weekly'|null>(startWithDay?'morning':null);
  const [linked,link]=useState(''),[generation,restart]=useState(0);
  const [officeKey,markOffice]=useState(''),[existing,existingId]=useState('');
  const [draft,edit]=useState({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});
@@ -147,7 +148,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    refresh();
   }catch(e){fail(message(e)+' Check the saved record before retrying.');}finally{end();}
  }
- function openService(next:Service|'morning'){
+ function openService(next:Service|'morning'|'weekly'){
   changeService(next);compose(false);launch(false);show('read');tell('');fail('');
  }
  function importItem(item:OfficeItem){
@@ -178,8 +179,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
   <nav className={css.side} aria-label="Desk folders">
    <button className={css.primary} disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');fail('');tell('');}}><Icon name="add"/>New task</button>
    <small>Daily desk</small>
-   {(['morning','report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
-    <Icon name={{morning:'calendar',report:'tools',monitor:'horizon',office:'open'}[k]}/>{{morning:'My day',report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
+   {(['morning','weekly','report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
+    <Icon name={{morning:'calendar',weekly:'review',report:'tools',monitor:'horizon',office:'open'}[k]}/>{{morning:'My day',weekly:'Weekly results',report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
    <small>Workspace</small>
    {(Object.keys(folders) as Folder[]).map(key=><button key={key} aria-pressed={!service&&!creating&&!tools&&folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
       <Icon name={key}/>{folders[key]}<span>{key==='flagged'?flags.length:key==='calendar'||key==='files'?'':data?.counts[key]}</span>
@@ -230,7 +231,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button></div>
    {notice&&<p role="status" className={css.notice}>{notice}</p>}{failure&&<p role="alert" className={css.error}>{failure}</p>}
    {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
-   {service==='morning'?<Morning key={generation} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
+   {service==='weekly'?<WeeklyPanel key={org+serial} org={org} request={request}
+     openTask={(value,completed)=>{go(completed?'complete':'open');link(value);select(value);show('read');}}/>:service==='morning'?<Morning key={generation} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
      openFolder={go} updated={refresh} openTask={value=>{go('open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
@@ -253,6 +255,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       <button aria-pressed={flags.includes(id)} disabled={busy} onClick={()=>flag(id)}><Icon name="flagged"/>{flags.includes(id)?'Unflag':'Flag'}</button>
       <a href={href('/team/work',{taskId:id})}>Full record ↗</a>
      </div>
+     {(current.timed||(current.canStart&&task.assigneeId===user))&&<TaskTimer key={id+serial} org={org} request={request}
+      requestResponse={requestResponse} taskId={id} updated={refresh} canStart={current.canStart}/>}
      <TaskTools org={org} task={task}/>
      <p className={css.notes}>{task.notes||'No notes recorded.'}</p>
      {source&&<a href={source} target="_blank" rel="noreferrer">Open source · {new URL(source).hostname} ↗</a>}

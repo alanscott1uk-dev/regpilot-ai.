@@ -1,3 +1,4 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import {officeRegistration} from './desk-config';
 import type {DeskQuery} from "../work-desk";
 import {reviewScope} from './review-capacity';
@@ -6,7 +7,8 @@ import {randomUUID} from 'node:crypto';
 import {db} from './db';
 import type {AuthorizedContext} from './authorization';
 import {requireMember,ADMIN,WRITER} from './workspace-member';
-import {transaction,IntelligenceError} from './intelligence-service';
+import {transaction} from './workspace-transaction';
+import {IntelligenceError} from './workspace-error';
 import {hashValue} from '../regulatory/intelligence';
 import {taskObservations} from './connector-task-observations';
 import {currentAssessment} from './assurance-service';
@@ -85,8 +87,8 @@ function progressFor(task:{originKey:string|null;_count:{evidence:number;intelli
 }
 /** Full-list counts and server pagination; no first-100-record approximation. */
 export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Date(),desk?:DeskQuery) {
- return db.$transaction(async tx=>{
-  const actor=await requireMember(tx,ctx),{day}=dayWindow(now);
+ return workspaceSnapshot(ctx,async (tx,actor)=>{
+  const {day}=dayWindow(now);
   const isAdmin=ADMIN.includes(actor.role);
   // Review belongs to its file/assessment. Closing a task does not dispose of a pending review.
   const sourceScope:Prisma.ObligationWhereInput={category:'Automated evidence follow-up',connectorId:{not:null},...(isAdmin?{}:{assigneeId:ctx.userId})};
@@ -134,7 +136,7 @@ export async function workInbox(ctx:AuthorizedContext,query:WorkQuery,now=new Da
   });
   return {...(calendar?{calendar}:{}),organizationId:ctx.organizationId,actorId:ctx.userId,role:actor.role,items,total,page,pages,pageSize:WORK_PAGE_SIZE,query:{...query,page},
    counts:{open:allOpen,mine,overdue,unassigned,review,sources,complete,...extraCounts},members:members.slice(0,200),membersLimited:members.length>200,generatedAt:now.toISOString()};
- },{isolationLevel:'RepeatableRead',timeout:12000});
+ });
 }
 /** Select metadata explicitly: storage keys, bytes, raw AI output and provider secrets never enter this response. */
 export async function workTask(ctx:AuthorizedContext,id:string) {
@@ -174,7 +176,10 @@ export async function workTask(ctx:AuthorizedContext,id:string) {
     progress.assessment.current=checked.valid;progress.assessment.reason=checked.reason;
    }else if(!assessment){progress.assessment.current=false;progress.assessment.reason='The saved assessment is unavailable. Refresh its task context.';}
   }
-  return {sourceObservations,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50).map(({uploadedById,...f})=>({
+  const timed=(isAdmin||task.assigneeId===ctx.userId)&&!!await tx.auditEvent.findFirst({where:{
+    organizationId:ctx.organizationId,entityType:'TaskTimeComparison',entityId:id,action:'timing.start'
+  },select:{id:true}});
+  return {timed,sourceObservations,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50).map(({uploadedById,...f})=>({
     ...f,canReview:isAdmin&&!!uploadedById&&uploadedById!==ctx.userId&&f.scanStatus==='CLEAN'&&f.reviewStatus==='PENDING_REVIEW'
    }))},evidenceLimited:evidence.length>50,history:history.slice(0,30),historyLimited:history.length>30,
    relatedRisks,relatedRisksLimited:riskLinks.length>10,
@@ -220,7 +225,10 @@ export async function planWork(ctx:AuthorizedContext,input:unknown,apply=false) 
 
 export async function startWork(ctx:AuthorizedContext,input:unknown) {
  const requested=parseWorkStart(input);
- return transaction(ctx,async tx=>{
+ return transaction(ctx,tx=>startInTransaction(tx,ctx,requested));
+}
+
+export async function startInTransaction(tx:Prisma.TransactionClient,ctx:AuthorizedContext,requested:{id:string;updatedAt:string}) {
   await requireMember(tx,ctx,WRITER);
   const task=await tx.obligation.findFirst({where:{id:requested.id,organizationId:ctx.organizationId},select:taskSelect(ctx.organizationId)});
   if(!task)throw new IntelligenceError('Task not found',404);
@@ -230,7 +238,6 @@ export async function startWork(ctx:AuthorizedContext,input:unknown) {
   if(result.count!==1)throw new IntelligenceError('The task changed. No update was saved.',409);
   await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,entityType:'Obligation',entityId:task.id,action:'obligation.status_changed',details:{from:'OPEN',to:'IN_PROGRESS',via:'work_hub'}}});
   return {id:task.id,status:'IN_PROGRESS'};
- });
 }
 
 export async function createWork(ctx:AuthorizedContext,input:unknown,office?:unknown) {

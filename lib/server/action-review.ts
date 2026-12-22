@@ -1,3 +1,4 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import {z} from 'zod';
 import type {Prisma,RegulatorySnapshot} from '@prisma/client';
 import {ENGINE_VERSION,hashValue,type Analysis,type Candidate} from '../regulatory/intelligence';
@@ -6,8 +7,8 @@ import {sourceTextHash} from '../regulatory/source-fingerprint.mjs';
 import {officialSourceUrl} from '../regulatory-sources.mjs';
 import type {ProgrammeResult} from '../programme/import';
 import {resolveWorkspaceSource} from './publication-catalogue';
-import {ADMIN,WRITER,requireMember} from './workspace-member';
-import {createIntelligenceRun,decideCandidate,IntelligenceError,transaction} from './intelligence-service';
+import {ADMIN,WRITER,requireMember,readMember} from './workspace-member';
+import {createIntelligenceRun,decideCandidate,IntelligenceError} from './intelligence-service';
 import {impactInTransaction} from './review-impact';
 import {futureDate,reviewedFiles,verifyReviewedBytes} from './reviewed-files';
 import type {AuthorizedContext} from './authorization';
@@ -40,8 +41,7 @@ function grounded(c:Candidate,s:RegulatorySnapshot,engine:string){
 
 // Opening My Day is read-only. Reuse saved analyses and never start a billable model call.
 export async function pendingActions(ctx:AuthorizedContext){
- return transaction(ctx,async tx=>{
-  await requireMember(tx,ctx,ADMIN);
+ return workspaceSnapshot(ctx,async tx=>{
   const {organizationId}=ctx;
   const profile=await tx.businessProfile.findUnique({where:{organizationId},select:{version:true}});
   if(!profile)return {organizationId,items:[],limited:false,held:0,profile:false,own:0,examined:0,ready:[]};
@@ -88,7 +88,7 @@ export async function pendingActions(ctx:AuthorizedContext){
   for(const t of tasks)if(t.originKey)queue.delete(t.originKey);
   const items=[...queue.values()].sort((a,b)=>Number(b.changed)-Number(a.changed)||Number(b.first)-Number(a.first));
   return {organizationId,ready,items:items.slice(0,20),limited:limited||items.length>20||uncovered.length>5,held,own,examined:window.length,profile:true};
- });
+ },ADMIN);
 }
 
 const prepare=z.object({prepare:z.literal(true),snapshotId:z.uuid(),version:z.number().int().positive(),
@@ -141,8 +141,8 @@ async function support(tx:Tx,organizationId:string,controlId:string,taskIds:stri
   unverified:citations.some(c=>!originals.some(r=>r.id===c.evidenceId)),importHash:imp.resultHash};
 }
 
-async function build(tx:Tx,ctx:AuthorizedContext,ref:z.infer<typeof reference>){
- await requireMember(tx,ctx,ADMIN);
+async function build(tx:Tx,ctx:AuthorizedContext,ref:z.infer<typeof reference>,memberCheck:typeof requireMember=requireMember){
+ await memberCheck(tx,ctx,ADMIN);
  const {organizationId}=ctx;
  const {impact,run,candidate:c}=await impactInTransaction(tx,ctx,ref.runId,ref.key);
  if(run.createdById===ctx.userId)throw new IntelligenceError('Another administrator must review your analysis.',403);
@@ -157,7 +157,7 @@ async function build(tx:Tx,ctx:AuthorizedContext,ref:z.infer<typeof reference>){
  const evidence=await support(tx,organizationId,control.id,control.tasks.map(t=>t.id));
  const mapping=c.mappings.find(m=>m.id===control.theme)!;
  let owner:{id:string;email:string}|null=null;
- try{const member=await requireMember(tx,{...ctx,userId:control.ownerId},WRITER);owner={id:control.ownerId,email:member.email};}
+ try{const member=await memberCheck(tx,{...ctx,userId:control.ownerId},WRITER);owner={id:control.ownerId,email:member.email};}
  catch(e){if(!(e instanceof IntelligenceError&&e.status===403))throw e;}
  const focus=c.interpretation?.action||c.quote;
  const draft={
@@ -173,7 +173,7 @@ async function build(tx:Tx,ctx:AuthorizedContext,ref:z.infer<typeof reference>){
 }
 export async function previewAction(ctx:AuthorizedContext,input:unknown){
  const ref=reference.parse(input);
- return transaction(ctx,tx=>build(tx,ctx,ref));
+ return workspaceSnapshot(ctx,tx=>build(tx,ctx,ref,readMember),ADMIN);
 }
 export async function approveAction(ctx:AuthorizedContext,input:unknown,store?:EvidenceObjectStore){
  const d=approval.parse(input);
@@ -222,8 +222,7 @@ const savedReview=z.object({
 });
 export async function actionReceipt(ctx:AuthorizedContext,id:unknown){
  const taskId=z.uuid().parse(id);
- return transaction(ctx,async tx=>{
-  await requireMember(tx,ctx,ADMIN);
+ return workspaceSnapshot(ctx,async tx=>{
   const {organizationId}=ctx;
   const decision=await tx.intelligenceDecision.findFirst({where:{organizationId,obligationId:taskId,decision:'ACCEPTED'},
    select:{id:true,rationale:true,createdAt:true,runId:true,candidateKey:true}});
@@ -247,6 +246,6 @@ export async function actionReceipt(ctx:AuthorizedContext,id:unknown){
   return {organizationId,taskId,rationale:decision.rationale,record:{planHash:a.planHash,action:a.action,dueDate:a.dueDate,
    approvedAt:decision.createdAt.toISOString(),sourceHash,controlVersion,controlTitle:control?.title,
    changed:!control?.enabled||control?.version!==controlVersion,files}};
- });
+ },ADMIN);
 }
 export type Receipt=Awaited<ReturnType<typeof actionReceipt>>;

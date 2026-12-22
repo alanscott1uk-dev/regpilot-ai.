@@ -10,7 +10,9 @@ import {z} from 'zod';
 import {trialAction,trialCheckpoint,trialStart,trialFinish,trialReview,allTrialTracks as trialTracks} from '../capability-trials';
 import {hashValue} from '../regulatory/intelligence';
 import {IntelligenceError,transaction} from './intelligence-service';
-import {requireMember,ADMIN} from './workspace-member';
+import {requireMember,ADMIN,MEMBERS} from './workspace-member';
+import {workspaceSnapshot} from './workspace-snapshot';
+import {allowedEmail} from '../ai/security.mjs';
 import {reviewedFiles,reviewedFileSchema,assertReviewedFiles,verifyReviewedBytes} from './reviewed-files';
 import type {AuthorizedContext} from './authorization';
 import type {EvidenceObjectStore} from './evidence-storage';
@@ -37,8 +39,7 @@ export async function loadTrial(tx:Tx,c:AuthorizedContext,id:string){
 }
 export async function trialWorkspace(c:AuthorizedContext,filter:{release?:string;before?:string;trialId?:string}={}){
  const {release,before,trialId}=z.object({trialId:z.uuid().optional(),release:z.string().regex(/^[a-f0-9]{40}$/).optional(),before:z.uuid().optional()}).parse(filter);
- return transaction(c,async tx=>{
-  const m=await requireMember(tx,c);
+ return workspaceSnapshot(c,async (tx,m)=>{
   const visible={organizationId:c.organizationId,entityType,action:'trial.start',...(trialId?{entityId:trialId}:{}),
    ...(ADMIN.includes(m.role)?{}:{actorId:c.userId}),...(release?{details:{path:['release'],equals:release}}:{})};
   const anchor=before?await tx.auditEvent.findFirst({where:{...visible,id:before},select:{id:true,createdAt:true}}):null;
@@ -49,18 +50,42 @@ export async function trialWorkspace(c:AuthorizedContext,filter:{release?:string
   const ids=starts.slice(0,50).map(v=>v.entityId);
   const events=await tx.auditEvent.findMany({where:{organizationId:c.organizationId,entityType,entityId:{in:ids},action:{in:['trial.stop','trial.finish','trial.review','trial.checkpoint','trial.pilot-receipt']}},orderBy:[{createdAt:'asc'},{id:'asc'}],select:{id:true,entityId:true,actorId:true,action:true,details:true,createdAt:true}});
   const evidence=await tx.evidence.findMany({where:{organizationId:c.organizationId,scanStatus:'CLEAN',reviewStatus:'APPROVED'},select:{id:true,filename:true},orderBy:{reviewedAt:'desc'},take:100});
+  // Resolve common evidence and membership checks once per page. Individual
+  // case and connector checks still use their full domain-specific guards.
+  const byTrial=new Map<string,typeof events>();
+  for(const event of events){
+   const group=byTrial.get(event.entityId)??[];
+   group.push(event);byTrial.set(event.entityId,group);
+  }
+  const runs=starts.slice(0,50).map(s=>{
+   const actions=byTrial.get(s.entityId)??[];
+   const finish=actions.find(e=>e.action==='trial.finish');
+   return {s,actions,finish,result:finish?finishData.parse(finish.details):null};
+  });
+  const fileIds=[...new Set(runs.flatMap(r=>r.result?.files.map(f=>f.id)??[]))];
+  const actorIds=[...new Set([...starts.slice(0,50).map(s=>s.actorId),...events.filter(e=>e.action==='trial.review').map(e=>e.actorId)])];
+  const members=await tx.membership.findMany({where:{organizationId:c.organizationId,userId:{in:actorIds}},
+   select:{userId:true,role:true,user:{select:{email:true}}}});
+  const roles=new Map(members.filter(row=>allowedEmail(row.user.email,process.env.REGPILOT_AI_ALLOWED_EMAILS)).map(row=>[row.userId,row.role]));
+  const files=await tx.evidence.findMany({where:{organizationId:c.organizationId,id:{in:fileIds},reviewedAt:{not:null},
+   scanStatus:'CLEAN',reviewStatus:'APPROVED'},select:{id:true,filename:true,sha256:true,reviewVersion:true,
+    contentType:true,sizeBytes:true,uploadedById:true,reviewerId:true}});
+  const liveFiles=new Map(files.filter(f=>f.uploadedById&&f.reviewerId&&f.uploadedById!==f.reviewerId).map(f=>[f.id,hashValue(f)]));
   const trials=[];
-  for(const s of starts.slice(0,50)){
-   const plan=trialStart.parse(s.details),finish=events.find(e=>e.entityId===s.entityId&&e.action==='trial.finish'),result=finish?finishData.parse(finish.details):null;
-   const reviews=events.filter(e=>e.entityId===s.entityId&&e.action==='trial.review');
-   const stoppedAt=events.find(e=>e.entityId===s.entityId&&e.action==='trial.stop')?.createdAt.toISOString()??null;
+  for(const {s,finish,result,actions} of runs){
+   const plan=trialStart.parse(s.details);
+   const reviews=actions.filter(e=>e.action==='trial.review');
+   const stoppedAt=actions.find(e=>e.action==='trial.stop')?.createdAt.toISOString()??null;
    // Independent reviewers cannot see one another's decisions until submitting their own.
    const own=reviews.find(r=>r.actorId===c.userId),required=plan.steps.includes('answer')?2:1;
    let current=!!result;
-   if(result){try{if(plan.caseId&&hashValue(await excursionReceipts(tx,c.organizationId,plan.caseId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,result.input.results))!==hashValue(result.caseReceipts??[]))throw new IntelligenceError('Case evidence changed',409);if(result.readings?.length&&hashValue(await trialReadings(tx,c.organizationId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,plan.track,result.input.results,plan.operatorProduct))!==hashValue(result.readings))throw new IntelligenceError('Trial reading changed',409);await assertReviewedFiles(tx,c.organizationId,result.files);await requireMember(tx,{...c,userId:s.actorId});for(const r of reviews)await requireMember(tx,{...c,userId:r.actorId},ADMIN);}catch(e){if(!(e instanceof IntelligenceError))throw e;current=false;}}
+   if(result){try{if(plan.caseId&&hashValue(await excursionReceipts(tx,c.organizationId,plan.caseId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,result.input.results))!==hashValue(result.caseReceipts??[]))throw new IntelligenceError('Case evidence changed',409);if(result.readings?.length&&hashValue(await trialReadings(tx,c.organizationId,s.actorId,s.createdAt,stoppedAt?new Date(stoppedAt):finish!.createdAt,plan.track,result.input.results,plan.operatorProduct))!==hashValue(result.readings))throw new IntelligenceError('Trial reading changed',409);
+    if(!MEMBERS.includes(roles.get(s.actorId)??'')||reviews.some(r=>!ADMIN.includes(roles.get(r.actorId)??''))||
+     new Set(result.files.map(f=>f.id)).size!==result.files.length||result.files.some(f=>liveFiles.get(f.id)!==hashValue(f)))current=false;
+   }catch(e){if(!(e instanceof IntelligenceError))throw e;current=false;}}
    const concluded=reviews.length>=required,show=concluded||!!own||s.actorId===c.userId;
-   const checkpoints=events.filter(e=>e.entityId===s.entityId&&e.action==='trial.checkpoint').map(e=>{const p=trialCheckpoint.parse(e.details);return {id:e.id,step:p.step,kind:p.kind,note:p.note,at:e.createdAt.toISOString(),elapsedSeconds:Math.max(0,Math.floor((e.createdAt.getTime()-s.createdAt.getTime())/1000))};});
-   const attachment=events.find(e=>e.entityId===s.entityId&&e.action==='trial.pilot-receipt');
+   const checkpoints=actions.filter(e=>e.action==='trial.checkpoint').map(e=>{const p=trialCheckpoint.parse(e.details);return {id:e.id,step:p.step,kind:p.kind,note:p.note,at:e.createdAt.toISOString(),elapsedSeconds:Math.max(0,Math.floor((e.createdAt.getTime()-s.createdAt.getTime())/1000))};});
+   const attachment=actions.find(e=>e.action==='trial.pilot-receipt');
    const receipt=attachment&&ADMIN.includes(m.role)?trialAttachment(attachment.details,c.organizationId,s.entityId):null;
    if(plan.track===githubTrialTrack&&!receipt)current=false;
    const accepted=concluded&&current&&reviews.every(r=>trialReview.parse(r.details).decision==='ACCEPT');

@@ -1,3 +1,4 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import {resilientRead} from './horizon-reserve';
 import {observationIssue,snapshotOf} from '../horizon/briefing';
 import {unstable_cache} from 'next/cache';
@@ -8,7 +9,8 @@ import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {PUBLIC_HORIZON_URL,MAX_REPORT_BYTES,validateReport,reportState,type HorizonReport} from '../horizon/model';
 import {boundedJson,collectHorizon} from '../horizon/collector';
-import {transaction,IntelligenceError} from './intelligence-service';
+import {transaction} from './workspace-transaction';
+import {IntelligenceError} from './workspace-error';
 import {requireMember,WRITER} from './workspace-member';
 import type {AuthorizedContext} from './authorization';
 // Keep a candidate's expanded discovery feeds isolated from the shared published snapshot.
@@ -42,8 +44,7 @@ export async function readPublishedHorizon(){
 }
 const hash=z.string().regex(/^[a-f0-9]{32}$/);
 const inputSchema=z.object({itemId:hash,revision:hash,action:z.enum(['queue','dismiss']),notes:z.string().trim().min(20).max(800),ownerId:z.uuid().optional(),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),reviewAcknowledged:z.literal(true),watchlist:z.object({id:z.uuid(),version:z.number().int().positive()}).strict().optional()}).strict();
-export async function horizonWorkspace(ctx:AuthorizedContext){return transaction(ctx,async tx=>{
- const member=await requireMember(tx,ctx);
+export async function horizonWorkspace(ctx:AuthorizedContext){return workspaceSnapshot(ctx,async (tx,member)=>{
  const [events,members,profile,watchlists,open]=await Promise.all([
   tx.auditEvent.findMany({where:{organizationId:ctx.organizationId,action:{in:['horizon.review_queued','horizon.dismissed']}},orderBy:[{createdAt:'desc'},{id:'desc'}],take:501,select:{entityId:true,details:true,createdAt:true}}),
   tx.membership.findMany({where:{organizationId:ctx.organizationId,role:{in:['OWNER','ADMIN','EDITOR']}},take:100,select:{user:{select:{id:true,email:true}}}}),

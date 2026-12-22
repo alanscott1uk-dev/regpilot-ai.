@@ -1,3 +1,4 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import type {Prisma} from '@prisma/client';
 import {crossPublication} from './cross-publication';
 import {z} from 'zod';
@@ -5,10 +6,10 @@ import {officialSourceUrl} from '../regulatory-sources.mjs';
 import {comparePassage,classifyPassage,languageSignals} from '../regulatory/passages';
 import {hashValue,matchControls,evidenceReadiness,type Analysis} from '../regulatory/intelligence';
 import {sourceTextHash} from '../regulatory/source-fingerprint.mjs';
-import {transaction,IntelligenceError} from './intelligence-service';
+import {IntelligenceError} from './workspace-error';
 import {resolveWorkspaceSource} from './publication-catalogue';
 import type {AuthorizedContext} from './authorization';
-import {requireMember} from './workspace-member';
+import {readMember} from './workspace-member';
 
 function intact(text:string,hash:string){
   try{return text.length<=20000&&sourceTextHash(text)===hash;}catch{return false;}
@@ -17,11 +18,11 @@ function intact(text:string,hash:string){
 // All evidence joins happen on the server. No workspace material goes to an AI provider.
 export async function reviewImpact(ctx:AuthorizedContext,runId:string,key:string){
   if(!z.uuid().safeParse(runId).success||!/^[a-f0-9]{64}$/.test(key))throw new IntelligenceError('Choose a saved recommendation.');
-  return transaction(ctx,async tx=>(await impactInTransaction(tx,ctx,runId,key)).impact);
+  return workspaceSnapshot(ctx,async tx=>(await impactInTransaction(tx,ctx,runId,key)).impact);
 }
 
 export async function impactInTransaction(tx:Prisma.TransactionClient,ctx:AuthorizedContext,runId:string,key:string){
-    await requireMember(tx,ctx);
+    await readMember(tx,ctx);
     const organizationId=ctx.organizationId;
     const run=await tx.intelligenceRun.findFirst({where:{id:runId,organizationId},include:{snapshot:true}});
     if(!run)throw new IntelligenceError('Analysis unavailable in this workspace.',404);

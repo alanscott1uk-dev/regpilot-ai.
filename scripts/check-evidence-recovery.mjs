@@ -43,20 +43,50 @@ try{
     execFileSync(prisma,args,{cwd:repo,stdio:"pipe"});
   }
   const {assuranceFixture}=await import("../tests/helpers/assurance-fixture.ts");
-  const {downloadEvidence}=await import("../lib/server/evidence-service.ts");
+  const {downloadEvidence,createEvidence,reviewEvidence}=await import("../lib/server/evidence-service.ts");
+  const {workCompletion,completeWork}=await import("../lib/server/work-completion-service.ts");
+  const {weeklyResults,changeTime,timePanel}=await import("../lib/server/work-measurement.ts");
+  const {fixturePdf}=await import("../tests/helpers/pdf-fixture.mjs");
+  const {mondayOf}=await import("../lib/work-week.ts");
   ({db}=await import("../lib/server/db.ts"));
   const fixture=await assuranceFixture(),file=await fixture.file();
   const original=await db.evidence.findFirstOrThrow({where:{organizationId:fixture.a.id,id:file.id}});
   const sourceAudit=await db.auditEvent.findMany({where:{organizationId:fixture.a.id,entityId:file.id},orderBy:{id:"asc"}});
   assert.ok(sourceAudit.some(row=>row.action==="evidence.independent_review"));
-  const filePath=join(source,"vault",original.storageKey);
-  await mkdir(dirname(filePath),{recursive:true,mode:0o700});
-  await writeFile(filePath,await fixture.store.get(original.storageKey),{mode:0o600});
+  // Restore a complete business decision as well as individual database rows.
+  const notes="The fictional reviewer checked the same set of records and compared the timing evidence.";
+  const task=await db.obligation.create({data:{organizationId:fixture.a.id,title:"Fictional comparison",
+   category:"Recovery drill",ownerName:fixture.editor.email,assigneeId:fixture.ed.userId,dueDate:new Date()}});
+  const taskId=task.id;
+  const timed=await changeTime(fixture.ed,{operation:"start",taskId,updatedAt:task.updatedAt.toISOString(),
+   baselineSeconds:600,baselineEdits:2,method:notes,fileId:file.id,confirmed:true},fixture.store);
+  const proof=await createEvidence(fixture.ed,taskId,"result.pdf",fixturePdf([["Fictional result for the recovery drill."]]),
+   {storage:fixture.store,scan:async()=>({status:"CLEAN",engine:"synthetic"})});
+  await reviewEvidence(fixture.o,proof.id,{decision:"APPROVED",version:1,notes},fixture.store);
+  await new Promise(r=>setTimeout(r,1050));
+  const ready=await workCompletion(fixture.ed,taskId);
+  await completeWork(fixture.ed,taskId,{token:ready.token,evidenceIds:[proof.id],confirm:true,notes},{storage:fixture.store});
+  const sent=await changeTime(fixture.ed,{operation:"submit",taskId,token:timed.token,edits:1,statement:notes,confirmed:true});
+  const decision=await changeTime(fixture.ad,{operation:"review",taskId,token:sent.token,accept:true,reason:notes,confirmed:true},fixture.store);
+  const week=mondayOf(new Date((await timePanel(fixture.ed,taskId)).session.startedAt));
+  const report=await weeklyResults(fixture.ad,week);
+  assert.equal(report.entries[0].receipt,decision.token);
+  const completed=await db.evidence.findUniqueOrThrow({where:{id:proof.id}});
+  for(const record of [completed,original]){
+    const filePath=join(source,"vault",record.storageKey);
+    await mkdir(dirname(filePath),{recursive:true,mode:0o700});
+    await writeFile(filePath,await fixture.store.get(record.storageKey),{mode:0o600});
+  }
   await db.$disconnect();stop();
   await cp(source,backup,{recursive:true,preserveTimestamps:true});
   const started=Date.now();
   await cp(backup,restored,{recursive:true,preserveTimestamps:true});start(restored);
   const storage={get:key=>readFile(join(restored,"vault",key))};
+  assert.equal((await weeklyResults(fixture.ad,week)).reportHash,report.reportHash);
+  assert.equal((await weeklyResults(fixture.out,week)).entries.length,0);
+  assert.equal((await timePanel(fixture.ad,taskId)).session.token,decision.token);
+  assert.equal((await downloadEvidence(fixture.ad,proof.id,storage)).sha256,proof.sha256);
+  await assert.rejects(downloadEvidence(fixture.out,proof.id,storage),e=>e.status===404);
   const actual=await downloadEvidence(fixture.ad,file.id,storage);
   const sha256=createHash("sha256").update(actual.bytes).digest("hex");
   assert.equal(sha256,file.sha256);
@@ -69,7 +99,7 @@ try{
   await writeFile(join(restored,"vault",original.storageKey),altered);
   await assert.rejects(downloadEvidence(fixture.ad,file.id,storage),e=>e.status===409);
   const receipt={scenario:"isolated cold restore of generated PostgreSQL and local evidence files",postgres:version,restoreAndVerifyMs:Date.now()-started,sha256,
-    evidenceFiles:1,tenants:2,auditEntries:sourceAudit.length,independentApprovalRetained:true,foreignAccessBlocked:true,privateTableGrantsRetained:true,alteredBytesBlocked:true};
+    evidenceFiles:2,tenants:2,weeklyReportRetained:true,decisionRetained:true,auditEntries:sourceAudit.length,independentApprovalRetained:true,foreignAccessBlocked:true,privateTableGrantsRetained:true,alteredBytesBlocked:true};
   await mkdir(join(repo,"artifacts"),{recursive:true});
   await writeFile(join(repo,"artifacts","recovery-drill.json"),JSON.stringify(receipt,null,2)+"\n");
   console.log(JSON.stringify(receipt));

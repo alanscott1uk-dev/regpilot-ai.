@@ -1,15 +1,14 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import {capacitySummary} from '../horizon/capacity';
 import type {AuthorizedContext} from './authorization';
-import {IntelligenceError,transaction} from './intelligence-service';
-import {requireMember} from './workspace-member';
+import {IntelligenceError} from './workspace-error';
 
 export function reviewScope(organizationId:string){
   return {organizationId,OR:[{automationKey:{startsWith:'horizon:'}},
     {intelligenceDecisions:{some:{organizationId,decision:'ACCEPTED' as const}}}]};
 }
 export function reviewCapacity(ctx:AuthorizedContext){
-  return transaction(ctx,async tx=>{
-    await requireMember(tx,ctx);
+  return workspaceSnapshot(ctx,async tx=>{
     const organizationId=ctx.organizationId;
     // Include prior completed work to distinguish a new tenant from quiet weeks.
     // Never compute a projection from a truncated or cross-workspace sample.

@@ -7,59 +7,18 @@ import {sourceTextHash} from "../regulatory/source-fingerprint.mjs";
 import {allowedEmail} from '../ai/security.mjs';
 import {requireMember,ADMIN,WRITER} from './workspace-member';
 
-export class IntelligenceError extends Error {
-  constructor(message:string,public status=400){super(message);this.name="IntelligenceError";}
-}
+import {IntelligenceError} from './workspace-error';
+import {transaction} from './workspace-transaction';
+// Preserve the existing service API for features that have not yet moved.
+export {IntelligenceError} from './workspace-error';
+export {transaction,DatabaseContention} from './workspace-transaction';
+
 const json = (value:unknown) => value as Prisma.InputJsonValue;
 function requireRole(ctx:AuthorizedContext,review=false) {
   if (!(review ? ["OWNER","ADMIN"] : ["OWNER","ADMIN","EDITOR"]).includes(ctx.role)) throw new IntelligenceError("Your role cannot perform this action",403);
 }
 function uuid(value:string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new IntelligenceError("Invalid record identifier");
-}
-export class DatabaseContention extends IntelligenceError {
- constructor(){super("Another transaction changed these records. Try again.",409);}
-}
-class WorkspaceLockBusy extends Error{}
-type IsolationMode='workspace'|'leased-connector';
-// The connector row and its owner/control are locked explicitly. Each connector transaction
-// reads one consistent tenant snapshot without serializable predicate conflicts on other tenants' inserts.
-// Never take its snapshot while waiting on a previous writer for the same organisation.
-export async function transaction<T>(ctx:AuthorizedContext,fn:(tx:Prisma.TransactionClient)=>Promise<T>,serializationAttempts=3,mode:IsolationMode='workspace'):Promise<T> {
-  const lockDeadline=Date.now()+12000;
-  for(let attempt=0;attempt<serializationAttempts;attempt++) {
-    try {return await db.$transaction(async tx => {
-      if(mode==='leased-connector'){
-        const [slot]=await tx.$queryRaw<{locked:boolean}[]>`SELECT pg_try_advisory_xact_lock(hashtextextended(${ctx.organizationId}, 0)) AS locked`;
-        if(!slot?.locked)throw new WorkspaceLockBusy();
-      }else{
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId}, 0))`;
-      }
-      return fn(tx);
-    },{isolationLevel:mode==='leased-connector'?"RepeatableRead":"Serializable",maxWait:5000,timeout:12000});}
-    catch(e) {
-      if(e instanceof WorkspaceLockBusy){
-        if(Date.now()>=lockDeadline)throw new DatabaseContention();
-        await new Promise(resolve=>setTimeout(resolve,12+Math.random()*24));
-        attempt--; // No callback ran. Retry admission with a new snapshot.
-        continue;
-      }
-      if(!(e instanceof Prisma.PrismaClientKnownRequestError))throw e;
-      if(e.code==='P2002'){
-        if(attempt<2)continue;
-        throw new IntelligenceError("Another change was saved at the same time. Refresh and retry.",409);
-      }
-      const sqlState=String(e.meta?.code??'');
-      if(e.code==='P2034'||(e.code==='P2010'&&['40001','40P01'].includes(sqlState))){
-        if(attempt+1>=serializationAttempts)throw new DatabaseContention();
-        const delay=Math.min(250,8*2**attempt);
-        await new Promise(resolve=>setTimeout(resolve,delay/2+Math.random()*delay));
-        continue;
-      }
-      throw e;
-    }
-  }
-  throw new IntelligenceError("Unable to save this change",409);
 }
 export async function saveBusinessProfile(ctx:AuthorizedContext,input:unknown,version:number) {
   requireRole(ctx,true);

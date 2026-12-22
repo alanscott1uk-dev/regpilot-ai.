@@ -1,6 +1,8 @@
+import {workspaceSnapshot} from './workspace-snapshot';
 import {z} from 'zod';
 import {createHash} from 'node:crypto';
-import {transaction,IntelligenceError} from './intelligence-service';
+import {transaction} from './workspace-transaction';
+import {IntelligenceError} from './workspace-error';
 import {requireMember,WRITER} from './workspace-member';
 import {readMonitoredHorizon,horizonWorkspace} from './horizon-service';
 import type {AuthorizedContext} from './authorization';
@@ -24,8 +26,7 @@ export async function morningDesk(ctx:AuthorizedContext,load:Load=readMonitoredH
  const texts=catalogueHealth(primary);
  const activities=Array.isArray(profile.activities)?profile.activities.filter((a):a is string=>typeof a==='string'):[];
  const review=report?morningReview(report,{...profile,activities,decisions:profile.decisions as Review[]}):null;
- return transaction(ctx,async tx=>{
-  await requireMember(tx,ctx);
+ return workspaceSnapshot(ctx,async tx=>{
   const tasks=await tx.obligation.findMany({where:{organizationId:ctx.organizationId,
    automationKey:{startsWith:'text:'},status:{not:'COMPLETE'}},
    select:{id:true,title:true,automationKey:true,ownerName:true,dueDate:true},orderBy:[{dueDate:'asc'},{id:'asc'}],take:101});
