@@ -11,6 +11,7 @@ import {searchTools,toolGroups} from '../../components/workspace-tools';
 import {ActionReceipt} from './action-review';
 import {TaskTimer,WeeklyPanel} from './weekly';
 import {findActions,guideStep,shiftDay,dueLabel} from '../../../lib/desk-guide';
+import {ReviewWatch} from './review-watch';
 import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
 import type {OfficeItem} from '../../../lib/desk-microsoft';
@@ -163,7 +164,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  function importItem(item:OfficeItem){
   if((draft.title||draft.notes||draft.assigneeId||draft.dueDate)&&!window.confirm('Replace the unfinished draft with this selection?'))return;
   const category={mail:'Outlook',events:'Calendar',files:'SharePoint'}[item.kind];
-  markOffice(item.key);edit({title:item.name,category,notes:'Selected from '+category+(item.date?' · '+item.date+' UTC':''),assigneeId:'',dueDate:''});
+  markOffice(item.key);edit({title:item.name,category,notes:'Selected from '+category+(item.date?' · '+item.date+' UTC':''),assigneeId:members.some(m=>m.user.id===user)?user:'',dueDate:''});
   changeService(null);compose(true);tell('');fail('');
  }
  const members=data?.members??[];
@@ -290,8 +291,10 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
    {service==='weekly'?<WeeklyPanel key={org+serial} org={org} request={request}
      openTask={(value,completed)=>{go(completed?'complete':'open');link(value);select(value);show('read');}}/>:service==='morning'?<Morning key={generation} actorId={user} items={data?.items??null}
-     today={today} error={listError} retry={refresh} newTask={newTask} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
-     openFolder={go} updated={refresh} openTask={value=>{go(data?.items.some(t=>t.id===value)?'mine':'open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
+     today={today} error={listError} retry={refresh} newTask={newTask} office={()=>openService('office')} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
+     openFolder={go} updated={refresh} openTask={value=>{go(data?.items.some(t=>t.id===value)?'mine':'open');link(value);select(value);show('read');}}/>:service?<DeskService key={service==='office'?org+user:service+serial}
+     manualTask={newTask} actorId={user} members={members} begin={begin} end={end} updated={refresh} workspaceName={orgs.find(o=>o.id===org)?.name||'this workspace'}
+     openTask={value=>{go('open');link(value);select(value);show('read');}} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
     creating?<form className={css.form} onSubmit={e=>{e.preventDefault();const values={...draft,category:draft.category.trim()||'Internal'};void save('create',officeKey?{...values,officeKey}:values);}}>
@@ -314,7 +317,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       </details>
       <div className={css.actions}><button className={css.primary} disabled={!writable||busy}>{busy?'Saving…':'Create task'}</button><button type="button" disabled={busy} onClick={()=>openService('morning')}>Back to my day</button></div>
     </form>:readError?<p role="alert">{readError}</p>:!task||!current?<p>{id?'Loading task…':'Select a task to read it here.'}</p>:
-    <article key={task.id+task.updatedAt} className={css.letter}>
+    <article key={task.id+task.updatedAt} className={css.letter} onChangeCapture={e=>{e.currentTarget.dataset.edited="true";}}>
      <small>{task.category} · {task.status==='COMPLETE'?'Completed':dueLabel(task.dueDate,today)}</small><h2>{task.title}</h2>
      <div className={css.by}><i>{initial(task.ownerName)}</i><div><b>{task.ownerName}</b><br/>Internal target {format(task.dueDate)} · Updated {format(task.updatedAt)}</div></div>
      {task.notes&&<p className={css.notes}>{task.notes}</p>}
@@ -340,6 +343,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
        <button className={css.primary} disabled={busy} onClick={()=>jump(next.target!)}>{next.target==='task-files'?'Inspect file':next.target==='task-upload'?'Go to files':'See completion check'} ↓</button>:
        current.workflow.canAct&&writable?<a href={current.workflow.href}>{current.workflow.label} →</a>:
        <button className={css.secondary} onClick={()=>jump('task-progress')}>See task progress ↓</button>}
+      {writable&&current.workflow.actor!=='you'&&['FILE_REVIEW','ASSESSMENT_REVIEW'].includes(current.workflow.stage)&&
+       <ReviewWatch current={current} busy={busy} request={request} refresh={refresh}/>}
      </section>}
      <div className={css.actions}>
       {current.canStart&&<button className={css.secondary} disabled={busy} onClick={()=>void save('start',{id,updatedAt:task.updatedAt})}>Start task</button>}

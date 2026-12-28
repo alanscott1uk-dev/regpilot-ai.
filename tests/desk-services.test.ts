@@ -106,3 +106,34 @@ test('paired time target counts people and rejects faster outcomes with addition
  assert.equal(run({...third,elapsedSeconds:0}).speedRatio,null);
  assert.equal(run({...third,accepted:false}).halfTime,null);
 });
+
+import {parseOutlookTasks} from '../lib/server/outlook-tasks';
+test('Only active flags become suggestions, with the same identity as inbox imports',async()=>{
+ const flagged=graphRead('flagged',office),url=new URL(flagged.url);
+ assert.equal(url.pathname,'/v1.0/me/mailFolders/inbox/messages');
+ assert.equal(url.searchParams.get('$filter'),"flag/flagStatus eq 'flagged'");
+ assert.equal(url.searchParams.get('$select'),'id,subject,receivedDateTime,webLink,flag');
+ assert.equal(url.searchParams.has('$orderby'),false);
+ assert.equal(flagged.scope,graphRead('mail',office).scope);
+ const source={id:'PRIVATE-MESSAGE',subject:'Check packaging',flag:{flagStatus:'flagged',dueDateTime:{dateTime:'2028-02-29T00:00:00.0000000',timeZone:'GMT Standard Time'}},body:'PRIVATE-BODY'};
+ const [same]=await officeItems('mail',office,{value:[source]});
+ const rows=await officeItems('flagged',office,{value:[
+  source,source,{id:'no-flag'},null,{id:'finished',flag:{flagStatus:'complete'}},
+  {id:'cleared',flag:{flagStatus:'notFlagged'}},
+  {...source,id:'bad',flag:{flagStatus:'flagged',dueDateTime:{dateTime:'2027-02-29T00:00:00'}}}
+ ]});
+ assert.equal(rows.length,2);assert.equal(rows[0].key,same.key);
+ assert.equal(rows[0].flagDate,'2028-02-29');assert.equal(rows[1].flagDate,undefined);
+ assert.doesNotMatch(JSON.stringify(rows),/PRIVATE-/);
+ assert.equal((await officeItems('flagged',office,{value:Array.from({length:35},(_,i)=>({...source,id:String(i)}))})).length,25);
+});
+
+test('Outlook task requests allow reviewed fields only, unique private keys and real dates',()=>{
+ const row={officeKey:'a'.repeat(64),title:'  Review statement  ',dueDate:'2027-03-22'};
+ const request={items:[row],assigneeId:randomUUID()};
+ assert.equal(parseOutlookTasks(request)[0].task.title,'Review statement');
+ for(const bad of [{...request,refresh_token:'x'},{...request,items:[]},{...request,items:[row,row]},
+  {...request,items:Array.from({length:26},(_,i)=>({...row,officeKey:i.toString(16).padStart(64,'0')}))},
+  ...[{dueDate:'2027-02-29'},{officeKey:'raw'},{body:'mail'},{url:'private'},{title:' '},{title:'a\u202eb'}].map(p=>({...request,items:[{...row,...p}]}))
+ ])assert.throws(()=>parseOutlookTasks(bad));
+});

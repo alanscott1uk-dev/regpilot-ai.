@@ -1,15 +1,20 @@
 export type MicrosoftSetup={tenant:string;client:string;drive?:string;host?:string};
 export type Kind='mail'|'events'|'files';
-export type OfficeItem={kind:Kind;name:string;date:string;url:string;key:string};
+export type OfficeView=Kind|'flagged';
+export type OfficeItem={kind:Kind;name:string;date:string;url:string;key:string;flagDate?:string};
 const label={mail:'Mail.ReadBasic',events:'Calendars.ReadBasic',files:'Files.Read'};
-export function graphRead(kind:Kind,config:MicrosoftSetup,now=new Date()){
+export function graphRead(view:OfficeView,config:MicrosoftSetup,now=new Date()){
+ const kind=view==='flagged'?'mail':view;
  const path=kind==='mail'?'me/mailFolders/inbox/messages':kind==='events'?'me/calendarView':
   'drives/'+encodeURIComponent(config.drive||'')+'/root/children';
  if(kind==='files'&&(!config.host||!config.drive))throw Error('A SharePoint library has not been configured.');
  const url=new URL('https://graph.microsoft.com/v1.0/'+path);
  url.searchParams.set('$top','25');
  url.searchParams.set('$select',kind==='mail'?'id,subject,receivedDateTime,webLink':kind==='events'?'id,subject,start,webLink':'id,name,webUrl,lastModifiedDateTime,file');
- if(kind==='mail')url.searchParams.set('$orderby','receivedDateTime desc');
+ if(view==='flagged'){
+  url.searchParams.set('$filter',"flag/flagStatus eq 'flagged'");
+  url.searchParams.set('$select','id,subject,receivedDateTime,webLink,flag');
+ }else if(kind==='mail')url.searchParams.set('$orderby','receivedDateTime desc');
  if(kind==='events'){
   url.searchParams.set('startDateTime',now.toISOString());
   url.searchParams.set('endDateTime',new Date(+now+14*86400000).toISOString());
@@ -32,16 +37,26 @@ export async function digestId(value:string){
  const bytes=new TextEncoder().encode(value);
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
 }
-export async function officeItems(kind:Kind,setup:MicrosoftSetup,data:unknown){
+// Preserve the calendar day Microsoft returns. Never infer a statutory deadline.
+function suggestedDay(value:unknown){
+ const raw=text(value),day=raw.slice(0,10);
+ if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?$/.test(raw)||day<'2000-01-01'||day>'2100-12-31')return '';
+ const date=new Date(raw.replace(/Z?$/,'Z'));
+ return Number.isFinite(+date)&&date.toISOString().slice(0,10)===day?day:'';
+}
+export async function officeItems(view:OfficeView,setup:MicrosoftSetup,data:unknown){
+ const kind=view==='flagged'?'mail':view;
  if(!data||typeof data!=='object'||!('value' in data)||!Array.isArray(data.value))throw Error('The Microsoft response was incomplete.');
  const items:OfficeItem[]=[];
  for(const raw of data.value.slice(0,25)){
   if(!raw||typeof raw!=='object'||!text(raw.id)||(kind==='files'&&!raw.file))continue;
-  const name=clean(text(kind==='files'?raw.name:raw.subject)).slice(0,160)||'Untitled item';
+  if(view==='flagged'&&raw.flag?.flagStatus!=='flagged')continue;
+  const flagDate=view==='flagged'?suggestedDay(raw.flag.dueDateTime?.dateTime):'';
+  const name=clean(text(kind==='files'?raw.name:raw.subject)).slice(0,160).replace(/[\ud800-\udbff]$/,'')||'Untitled item';
   const url=text(kind==='files'?raw.webUrl:raw.webLink);
   const date=text(kind==='mail'?raw.receivedDateTime:kind==='events'?raw.start?.dateTime:raw.lastModifiedDateTime);
   const key=await digestId(JSON.stringify([setup.tenant,kind,kind==='files'?setup.drive:'',raw.id]));
-  if(!items.some(x=>x.key===key))items.push({kind,name,date:/^\d{4}-\d\d-\d\dT/.test(date)?date.slice(0,16).replace('T',' '):'',url:validOfficeLink(kind,url,setup.host)?url:'',key});
+  if(!items.some(x=>x.key===key))items.push({kind,name,...(flagDate?{flagDate}:{}),date:/^\d{4}-\d\d-\d\dT/.test(date)?date.slice(0,16).replace('T',' '):'',url:validOfficeLink(kind,url,setup.host)?url:'',key});
  }
  return items;
 }

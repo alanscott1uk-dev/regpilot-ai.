@@ -1,7 +1,7 @@
-import {graphRead,officeItems,type Kind,type MicrosoftSetup} from '../desk-microsoft';
+import {graphRead,officeItems,type OfficeView,type MicrosoftSetup} from '../desk-microsoft';
 const base64=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const random=()=>base64(crypto.getRandomValues(new Uint8Array(32)));
-export async function readOffice(setup:MicrosoftSetup,kind:Kind,signal:AbortSignal){
+export async function readOffice(setup:MicrosoftSetup,kind:OfficeView,signal:AbortSignal){
  if(location.protocol!=='https:'&&location.hostname!=='localhost')throw Error('Microsoft requires a secure workspace.');
  const popup=window.open('about:blank','_blank','popup,width=520,height=680');
  if(!popup)throw Error('Allow sign-in pop-ups for this workspace.');
@@ -33,6 +33,8 @@ export async function readOffice(setup:MicrosoftSetup,kind:Kind,signal:AbortSign
   if(typeof token!=='string'||!token)throw Error('Microsoft access unavailable.');
   const response=await fetch(url,{...options,headers:{Authorization:'Bearer '+token,Prefer:'IdType="ImmutableId"'}});
   if(!response.ok)throw Error(response.status===429?'Microsoft is throttling requests. Try again later.':'Unable to read these items. Check the account and delegated permissions.');
-  return await officeItems(kind,setup,await response.json());
+  const data=await response.json();
+  const items=await officeItems(kind,setup,data);
+  return {items,more:!!data['@odata.nextLink']||data.value.length>25};
  }finally{popup.close();}
 }

@@ -20,7 +20,20 @@ Register a single-tenant Entra SPA with the exact redirect URI `https://<pilot-h
 {"<organisation UUID>":{"tenant":"<tenant UUID>","client":"<SPA client UUID>","drive":"<drive ID>","host":"example.sharepoint.com"}}
 ```
 
-Test pop-up sign-in, cancellation, denied consent, tenant isolation and duplicate task creation. The picker reads at most 25 entries per request from the inbox, next 14 days of calendar events or library root. Inspect the proposed task and original link before saving. Check that workspace members may see the selected title and link. Teams opens a draft for the user to send. Calendar export creates an ICS file. There is no background inbox sweep, Microsoft write permission or two-way sync.
+Test pop-up sign-in, cancellation, denied consent, tenant isolation and duplicate task creation. The picker reads at most 25 entries per request from the inbox, next 14 days of calendar events or library root. Inspect the proposed task and original link before saving. The link opens in the browser. Check that workspace members may see the title and any notes you choose to share. Teams opens a draft for the user to send. Calendar export creates an ICS file. There is no background inbox sweep, Microsoft write permission or two-way sync.
+
+### Turning flagged email into work
+
+1. From **My day**, choose **From Outlook** and **Flagged emails → tasks**. Sign in to the right work account. If the organisation has no connection, use **Enter a task by hand**.
+2. Select the emails to share. Edit titles to remove private details. Check each internal target date against the original. A date supplied by Outlook uses the calendar day returned by Graph and may differ from a date shown in another time zone. The quick choices fill only blank dates and use the workspace UTC day.
+3. Choose one assignee for these tasks. Review the titles, dates, workspace and assignee, then save. Use separate selections for different owners. A retained task keeps its current status, title, owner and date.
+4. Open a task from the result list, attach your evidence and have a different eligible administrator check the original. While you wait, an open, visible task checks for updates every 30 seconds and on return to the tab. If you have unsaved inputs or an open document, review the update prompt before reloading. Completion still requires a separate decision.
+
+This is an on-demand read of the first page of active flags in the Inbox, up to 25 messages. Older flags and other folders may be missing. A user can always check Outlook itself. Import leaves the flags alone. No mailbox token is saved for later polling. The browser sends the selected titles, target dates, assignee, workspace and a fingerprint per message. A fingerprint prevents repeat imports and does not attest to the contents of an email. Completion requires separately checked evidence.
+
+### Local verification
+
+See [the Outlook test notes](outlook-desk-verification.md) for the disposable fixtures and limits.
 
 ## Controls and documents
 

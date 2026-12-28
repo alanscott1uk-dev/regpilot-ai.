@@ -10,7 +10,7 @@ test('work hub is gated, non-cacheable and requires verified identity before dat
  assert.equal((await GET(new Request('https://example.invalid?organizationId=bad'))).status,400);
  assert.equal((await GET(new Request('https://example.invalid?organizationId='+id))).status,401);
  assert.equal((await GET(new Request('https://example.invalid?organizationId='+id+'&taskId='+id))).status,401);
- for(const operation of ['preview','apply','start','create'])assert.equal((await POST(post({organizationId:id,operation}))).status,401);
+ for(const operation of ['preview','apply','start','create','outlook'])assert.equal((await POST(post({organizationId:id,operation}))).status,401);
  assert.equal((await POST(post({organizationId:id,operation:'complete'}))).status,400);
  assert.equal((await POST(post({organizationId:id},{'content-type':'text/plain'}))).status,415);
  assert.equal((await POST(post({organizationId:id,operation:'preview',data:'£'.repeat(9000)}))).status,413);

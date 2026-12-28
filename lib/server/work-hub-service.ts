@@ -1,4 +1,5 @@
 import {workspaceSnapshot} from './workspace-snapshot';
+import {officeTaskKey} from './outlook-tasks';
 import {officeRegistration} from './desk-config';
 import type {DeskQuery} from "../work-desk";
 import {reviewScope} from './review-capacity';
@@ -247,8 +248,7 @@ export async function createWork(ctx:AuthorizedContext,input:unknown,office?:unk
   let automationKey:string|null=null;
   if(office!==undefined){
    if(!officeRegistration(ctx.organizationId))throw new IntelligenceError('Microsoft imports are disabled for this organisation.',403);
-   if(typeof office!=='string'||!/^[a-f0-9]{64}$/.test(office))throw new IntelligenceError('Invalid source fingerprint.');
-   automationKey='ms:'+hashValue({office,org:ctx.organizationId}).slice(0,60);
+   automationKey=officeTaskKey(office,ctx.organizationId);
    const prior=await tx.obligation.findUnique({where:{organizationId_automationKey:{organizationId:ctx.organizationId,automationKey}},select:{id:true,title:true}});
    if(prior)return {...prior,reused:true};
   }

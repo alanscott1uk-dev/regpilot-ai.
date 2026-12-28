@@ -45,7 +45,7 @@ export function dueLabel(iso:string,today:string){
 // a view or a draft only. Every change still needs its ordinary confirmation.
 const routes=[
  {key:'mine',label:'See my assignments',terms:'duties assigned assignments tasks work next today start need doing priorities'},
- {key:'office',label:'Turn an email into a task',terms:'email emails mail message outlook inbox microsoft task tasks turn create convert make add from',write:true},
+ {key:'office',label:'Turn an email into a task',terms:'email emails mail message flagged flags flag outlook inbox microsoft task tasks turn create convert make add from',write:true},
  {key:'upload',label:'Attach proof to a task',terms:'attach upload add evidence file files proof document documents pdf word record send show task',write:true},
  {key:'new',label:'Create a task',terms:'create new add make assign delegate give work task tasks colleague someone team reminder',write:true},
  {key:'overdue',label:'See overdue work',terms:'overdue past due late behind missed deadlines outstanding work tasks team'},

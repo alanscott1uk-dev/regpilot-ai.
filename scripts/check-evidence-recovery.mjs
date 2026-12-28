@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createServer} from "node:net";
-import {randomBytes,createHash} from "node:crypto";
+import {randomBytes,createHash,randomUUID} from "node:crypto";
 import {mkdtemp, mkdir, appendFile, cp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
@@ -55,9 +55,18 @@ try{
   assert.ok(sourceAudit.some(row=>row.action==="evidence.independent_review"));
   // Restore a complete business decision as well as individual database rows.
   const notes="The fictional reviewer checked the same set of records and compared the timing evidence.";
-  const task=await db.obligation.create({data:{organizationId:fixture.a.id,title:"Fictional comparison",
-   category:"Recovery drill",ownerName:fixture.editor.email,assigneeId:fixture.ed.userId,dueDate:new Date()}});
-  const taskId=task.id;
+  const {createOutlookTasks}=await import("../lib/server/outlook-tasks.ts");
+  const {officeItems}=await import("../lib/desk-microsoft.ts");
+  const office={client:randomUUID(),tenant:randomUUID()};
+  process.env.REGPILOT_DESK_MICROSOFT=JSON.stringify({[fixture.a.id]:office});
+  const [email]=await officeItems('flagged',office,{value:[{
+   id:randomUUID(),subject:"Fictional comparison",flag:{flagStatus:"flagged"}
+  }]});
+  const selection={assigneeId:fixture.ed.userId,items:[{officeKey:email.key,title:email.name,dueDate:new Date().toISOString().slice(0,10)}]};
+  const imported=await createOutlookTasks(fixture.ed,selection);
+  assert.equal(imported.items[0].reused,false);
+  const taskId=imported.items[0].id;
+  const task=await db.obligation.findUniqueOrThrow({where:{id:taskId}});
   const timed=await changeTime(fixture.ed,{operation:"start",taskId,updatedAt:task.updatedAt.toISOString(),
    baselineSeconds:600,baselineEdits:2,method:notes,fileId:file.id,confirmed:true},fixture.store);
   const proof=await createEvidence(fixture.ed,taskId,"result.pdf",fixturePdf([["Fictional result for the recovery drill."]]),
@@ -71,6 +80,11 @@ try{
   const week=mondayOf(new Date((await timePanel(fixture.ed,taskId)).session.startedAt));
   const report=await weeklyResults(fixture.ad,week);
   assert.equal(report.entries[0].receipt,decision.token);
+  const outcome=await db.obligation.findUniqueOrThrow({where:{id:taskId}});
+  assert.equal(outcome.status,'COMPLETE');
+  const history=()=>db.auditEvent.findMany({where:{organizationId:fixture.a.id,entityId:taskId},orderBy:{id:'asc'}});
+  const taskHistory=await history();
+  assert.equal(taskHistory.filter(e=>e.action==='obligation.created').length,1);
   const completed=await db.evidence.findUniqueOrThrow({where:{id:proof.id}});
   for(const record of [completed,original]){
     const filePath=join(source,"vault",record.storageKey);
@@ -82,6 +96,10 @@ try{
   const started=Date.now();
   await cp(backup,restored,{recursive:true,preserveTimestamps:true});start(restored);
   const storage={get:key=>readFile(join(restored,"vault",key))};
+  const retry=await createOutlookTasks(fixture.ed,selection);
+  assert.deepEqual(retry.items,[{id:taskId,title:task.title,reused:true}]);
+  assert.deepEqual(await db.obligation.findUniqueOrThrow({where:{id:taskId}}),outcome);
+  assert.deepEqual(await history(),taskHistory);
   assert.equal((await weeklyResults(fixture.ad,week)).reportHash,report.reportHash);
   assert.equal((await weeklyResults(fixture.out,week)).entries.length,0);
   assert.equal((await timePanel(fixture.ad,taskId)).session.token,decision.token);
@@ -99,7 +117,7 @@ try{
   await writeFile(join(restored,"vault",original.storageKey),altered);
   await assert.rejects(downloadEvidence(fixture.ad,file.id,storage),e=>e.status===409);
   const receipt={scenario:"isolated cold restore of generated PostgreSQL and local evidence files",postgres:version,restoreAndVerifyMs:Date.now()-started,sha256,
-    evidenceFiles:2,tenants:2,weeklyReportRetained:true,decisionRetained:true,auditEntries:sourceAudit.length,independentApprovalRetained:true,foreignAccessBlocked:true,privateTableGrantsRetained:true,alteredBytesBlocked:true};
+    outlookRetryRetainedCompletion:true,taskAuditEntries:taskHistory.length,evidenceFiles:2,tenants:2,weeklyReportRetained:true,decisionRetained:true,auditEntries:sourceAudit.length,independentApprovalRetained:true,foreignAccessBlocked:true,privateTableGrantsRetained:true,alteredBytesBlocked:true};
   await mkdir(join(repo,"artifacts"),{recursive:true});
   await writeFile(join(repo,"artifacts","recovery-drill.json"),JSON.stringify(receipt,null,2)+"\n");
   console.log(JSON.stringify(receipt));

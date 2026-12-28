@@ -1,15 +1,16 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceHref} from '../../../lib/client/workspace-context';
+import {OutlookSelection,type OutlookControls} from './outlook-selection';
 import {readOffice} from '../../../lib/client/desk-graph';
-import {type MicrosoftSetup,type OfficeItem,type Kind,taskCalendar,chatDraft} from '../../../lib/desk-microsoft';
+import {type MicrosoftSetup,type OfficeItem,type OfficeView,taskCalendar,chatDraft} from '../../../lib/desk-microsoft';
 import {workspaceConnectionFilters} from '../../../lib/connectors/health-filters';
 import type {ConnectorHealthItem} from '../../../lib/connectors/health-dashboard.mjs';
 import {pairedReview,type DeskTrial} from '../../../lib/desk-trials';
 import css from './desk.module.css';
 
 export type Service='office'|'monitor'|'report';
-type Props={org:string;request:(path:string,init?:RequestInit)=>Promise<any>;admin:boolean;writable:boolean;
+type Props=OutlookControls&{manualTask:()=>void;org:string;request:(path:string,init?:RequestInit)=>Promise<any>;admin:boolean;writable:boolean;
  counts:Record<string,number|undefined>;useItem:(item:OfficeItem)=>void;openFolder:(f:'review'|'gaps'|'horizon'|'sources'|'overdue')=>void};
 type Office={office:MicrosoftSetup|null};
 type Health={items:ConnectorHealthItem[];countsByFilter:Record<string,number>;configured:number;page:number;pages:number;matched:number};
@@ -33,23 +34,36 @@ function Loading({error}:{error?:string}){return error?<p role="alert">{error}</
 function OfficePanel(props:Props){
  const result=useDeskData<Office>(props,'/api/workspace/desk');
  const config=result?.result?.office;
+ const [flags,showFlags]=useState(false),[more,hasMore]=useState(false);
  const cancel=useRef<AbortController|null>(null);
  const [items,set]=useState<OfficeItem[]>([]),[pending,wait]=useState(false),[note,tell]=useState(''),[q,search]=useState('');
  useEffect(()=>()=>cancel.current?.abort(),[]);
- async function load(kind:Kind){
+ async function load(kind:OfficeView){
   if(!config||pending)return;
-  const controller=new AbortController();cancel.current=controller;wait(true);set([]);tell('');search('');
+  const controller=new AbortController();cancel.current=controller;wait(true);showFlags(false);set([]);tell('');search('');
   try{
-   const rows=await readOffice(config,kind,controller.signal);
+   const {items:rows,more}=await readOffice(config,kind,controller.signal);
    if(controller.signal.aborted)return;
-   set(rows);tell(rows.length?'Showing up to 25 items. Times are UTC.':'No matching items in this view.');
+   set(rows);hasMore(more);
+   if(kind==='flagged'){
+    showFlags(rows.length>0);
+    if(!rows.length)tell(more?'No usable flags on this page. Check Outlook for more.':'No active flags found. Flag an email in your Outlook inbox and check again.');
+    return;
+   }
+   tell(rows.length?'Showing up to 25 items. Times are UTC.':'No matching items in this view.');
   }catch(e){if(!controller.signal.aborted)tell(reason(e));}
   finally{if(!controller.signal.aborted)wait(false);}
  }
+ if(flags)return <section className={css.letter}><OutlookSelection {...props} items={items} more={more} clear={()=>{showFlags(false);set([]);tell('');}}/></section>;
  return <section className={css.letter}><h2>Microsoft 365</h2>
- <p>Choose a source and sign in to read its latest items. Only the task you confirm is saved to this workspace. Message bodies and attachments stay in Microsoft.</p>
- {!result?.result?<Loading error={result?.error}/>:!config?<p className={css.notice}>Microsoft sign-in has not been configured for this organisation. Calendar downloads and Teams drafts are available on individual tasks.</p>:
+ <p>Choose a source and sign in to read its latest items. Only tasks you confirm are saved to this workspace. Message bodies and attachments stay in Microsoft.</p>
+ {!result?.result?<Loading error={result?.error}/>:!config?<div className={css.guidance}>
+ <strong>Outlook isn’t connected to this workspace yet.</strong>
+ <p>Ask your administrator to connect Microsoft 365. You can still add a task using a short description. Leave out private email details.</p>
+ {props.writable&&<button className={css.secondary} onClick={props.manualTask}>Enter a task by hand</button>}
+ <p>Calendar downloads and Teams drafts are available on individual tasks.</p></div>:
  <><div className={css.actions}>
+  {props.writable&&<button className={css.primary} disabled={pending} onClick={()=>load('flagged')}>Flagged emails → tasks</button>}
   <button disabled={pending} onClick={()=>load('mail')}>Outlook inbox</button>
   <button disabled={pending} onClick={()=>load('events')}>Next 14 days</button>
   {config.drive&&config.host&&<button disabled={pending} onClick={()=>load('files')}>SharePoint files</button>}

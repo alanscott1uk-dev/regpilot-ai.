@@ -1,3 +1,4 @@
+import {createOutlookTasks} from '../../../../lib/server/outlook-tasks';
 import {deskQuery} from '../../../../lib/work-desk';
 import {NextResponse} from 'next/server';
 import {workspaceConfigured,authorisedWorkspaceContext,AccessError} from '../../../../lib/server/ai-auth';
@@ -28,9 +29,10 @@ export async function POST(request:Request){
  try{
   const body=await readWorkJson(request) as Record<string,unknown>;
   if(!body||typeof body!=='object'||Array.isArray(body)||!workUuid(body.organizationId))return reply({error:'Invalid organisation'},400);
-  if(typeof body.operation!=='string'||!['preview','apply','start','create'].includes(body.operation))return reply({error:'Choose preview, apply, start or create'},400);
+  if(typeof body.operation!=='string'||!['preview','apply','start','create','outlook'].includes(body.operation))return reply({error:'Choose preview, apply, start, create or outlook'},400);
   const {organizationId,operation,...input}=body;
-  const ctx=await authorisedWorkspaceContext(request,organizationId,['start','create'].includes(operation)?['OWNER','ADMIN','EDITOR']:['OWNER','ADMIN']);
+  const ctx=await authorisedWorkspaceContext(request,organizationId,['start','create','outlook'].includes(operation)?['OWNER','ADMIN','EDITOR']:['OWNER','ADMIN']);
+  if(operation==='outlook')return reply(await createOutlookTasks(ctx,input));
   if(operation==='create'){
     const {officeKey,...fields}=input;
     return reply(await createWork(ctx,fields,officeKey),201);

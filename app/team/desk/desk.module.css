@@ -276,3 +276,18 @@ ul.caution{padding-left:28px}
 .shortcuts button{width:100%;text-align:left;justify-content:space-between;min-height:44px;color:var(--blue);font-weight:600;overflow-wrap:anywhere}
 .shortcuts button:last-child{color:var(--muted);font-weight:400;border-top:1px solid var(--edge)}
 .shortcuts button:hover{background:#f1f6fe}
+
+.mailRow{border:1px solid var(--edge);border-radius:10px;margin:10px 0;padding:12px;background:white}
+.mailRow[data-picked=true]{background:#f3f8ff;border-color:#92b4e2}
+.mailRow>label{display:flex;gap:10px;align-items:flex-start;font-weight:600;cursor:pointer;padding:6px 0}
+.mailRow input[type=checkbox]{margin:2px 0;width:18px;height:18px;flex:none;accent-color:var(--blue)}
+.mailMeta,.mailResult{display:flex;align-items:center;gap:8px 16px;justify-content:space-between;flex-wrap:wrap}
+.mailMeta,.mailResult :is(time,small){color:#425b79;font-size:13px}
+.mailFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:12px;margin:14px 0 4px}
+.mailFields label{display:grid;min-width:0;gap:5px;font-size:14px;font-weight:600}
+.mailFields input{font-size:16px;min-height:44px}
+.mailResult{padding:14px 0;border-top:1px solid var(--edge)}
+.mailResult strong{display:block}
+.reviewWatch,.mailFields small{font-size:13px;font-weight:400;color:#405873}
+.reviewWatch{margin-top:10px}
+.mailFields{align-items:start}

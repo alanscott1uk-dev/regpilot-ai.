@@ -5,17 +5,20 @@ import css from './desk.module.css';
 export type GuideProps={
  actorId:string;items:DayItem[]|null;error:string;today:string;writable:boolean;admin?:boolean;
  counts:Record<string,number|undefined>;retry:()=>void;openTask:(id:string)=>void;
- openFolder:(key:'mine'|'review'|'overdue'|'gaps'|'open')=>void;newTask:()=>void;
+ openFolder:(key:'mine'|'review'|'overdue'|'gaps'|'open')=>void;newTask:()=>void;office:()=>void;
 };
 
-export function DayGuide({actorId,items,error,today,writable,admin,counts,retry,openTask,openFolder,newTask}:GuideProps){
+export function DayGuide({actorId,items,error,today,writable,admin,counts,retry,openTask,openFolder,newTask,office}:GuideProps){
  const [first,...more]=dayItems(items??[],actorId);
  const review=admin&&!!counts.review,hasOpen=!!counts.open;
  const waiting=first&&(!writable||!first.workflow.canAct||first.workflow.actor!=='you');
  return <>
   <header className={css.dayHead}>
    <div><small>{new Date(today+'T00:00:00Z').toLocaleDateString('en-GB',{dateStyle:'full',timeZone:'UTC'})}</small><h1>My day</h1></div>
-   {writable&&<button type="button" className={css.secondary} onClick={newTask}>＋ New task</button>}
+   {writable&&<div className={css.quick}>
+    <button type="button" className={css.secondary} onClick={office}>From Outlook</button>
+    <button type="button" className={css.secondary} onClick={newTask}>＋ New task</button>
+   </div>}
   </header>
   {error?<p className={css.error} role="alert">We couldn’t load your tasks. <button onClick={retry}>Try again</button></p>:
    !items?<p role="status">Finding your next task…</p>:
