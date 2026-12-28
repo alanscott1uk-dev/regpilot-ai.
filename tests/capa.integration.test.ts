@@ -233,9 +233,21 @@ test('a failed monitored control opens one deviation and requires a fresh same-t
   const followUp=lookup.monitorSelection!.source.taskId;
   assert.ok(followUp,'The source run links its existing corrective work');
   const action=await addQualityAction(f.editor,one.caseId,{requestKey:randomUUID(),version:investigationResult.version,kind:'CORRECTIVE',purpose:'Restore warehouse alarm coverage and confirm its response.',taskId:followUp});
-  const file=await approvedFile(f,action.taskId!);await complete(f,action.taskId!);
+  const file=await approvedFile(f,action.taskId!);
+  const blocked=await workCompletion(f.editor,action.taskId!);
+  assert.equal(blocked.ready,false);
+  assert.ok(blocked.blockers.some(b=>b.code==='MONITOR_FAIL'));
+  const sample=async(value:typeof body)=>{
+   body=value;
+   await db.evidenceConnector.update({where:{id:connector.id},data:{lastSuccessAt:new Date(Date.now()-600000)}});
+   return verifyConnectorNow(f.owner,connector.id,connector.version);
+  };
+  assert.equal((await sample(site.good)).outcome,'OBSERVED');
+  await complete(f,action.taskId!);
   const review=await prepareQualityEffectiveness(f.editor,one.caseId,assessment(action.caseVersion,[file.id]),{storage:f.storage});
   const approval=decision(review.version,review.caseVersion);
+  // A regression between action sign-off and the separate effectiveness decision still blocks the case.
+  assert.equal((await sample(site.changed)).outcome,'FOLLOW_UP');
   await assert.rejects(()=>decideQualityEffectiveness(f.reviewer,review.id,approval,{storage:f.storage}),status(409));
   active=token+'-renewed';body=site.good;
   await db.evidenceConnector.update({where:{id:connector.id},data:{lastSuccessAt:new Date(Date.now()-600000)}});

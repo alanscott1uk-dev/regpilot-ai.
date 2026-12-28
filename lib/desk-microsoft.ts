@@ -60,9 +60,10 @@ export async function officeItems(view:OfficeView,setup:MicrosoftSetup,data:unkn
  }
  return items;
 }
-export function chatDraft(email:string,taskUrl:string){
+export function chatDraft(email:string,taskUrl:string,purpose:'task'|'recheck'='task'){
  if(!/^[^\s,@;]+@[^\s,@;]+\.[^\s,@;]+$/.test(email))return null;
- return 'https://teams.microsoft.com/l/chat/0/0?'+new URLSearchParams({users:email,message:'Please review this RegPilot task. Workspace access is required. '+taskUrl});
+ const prompt=purpose==='recheck'?'Please review the connection and request a fresh check in RegPilot.':'Please review this RegPilot task.';
+ return 'https://teams.microsoft.com/l/chat/0/0?'+new URLSearchParams({users:email,message:prompt+' Workspace access is required. '+taskUrl});
 }
 
 function fold(s:string){

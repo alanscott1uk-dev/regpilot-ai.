@@ -1,3 +1,4 @@
+import {connectorScopeHash} from './connector-verification';
 import {settleLeaverFollowUp} from "./leaver-follow-up";
 import {recordTaskObservation} from './connector-task-observations';
 import {verifiedObservation} from './connector-observation';
@@ -23,7 +24,11 @@ export async function followUpConnectorControls(tx:Prisma.TransactionClient,job:
   try{await requireMember(tx,{organizationId:job.organizationId,userId:control.ownerId,role:'EDITOR'},WRITER);}catch(e){if(e instanceof IntelligenceError&&e.status===403)continue;throw e;}
   const existing=await tx.obligation.findFirst({where:{organizationId:job.organizationId,connectorId:job.id,controlId:control.id,status:{not:'COMPLETE'}},orderBy:[{createdAt:'asc'},{id:'asc'}],select:{id:true,category:true}});
   const task=existing??await tx.obligation.create({data:{organizationId:job.organizationId,title:('Review connected evidence: '+control.title).slice(0,160),ownerName:control.email,assigneeId:control.ownerId,controlId:control.id,connectorId:job.id,category:'Automated evidence follow-up',dueDate:new Date(),notes:reason+' Review the collection and record your decision.'},select:{id:true,category:true}});
-  if(!existing)created++;
+  if(!existing){
+   created++;
+   await tx.auditEvent.create({data:{organizationId:job.organizationId,actorId:job.configuredById,action:'connector.task_opened',
+    entityType:'Obligation',entityId:task.id,details:{connectorId:job.id,controlId:control.id,scopeHash:connectorScopeHash(job),runId:trigger?.run.id??null}}});
+  }
   if(trigger&&task.category==='Automated evidence follow-up'){
    await recordTaskObservation(tx,job.configuredById,{id:task.id,organizationId:job.organizationId,connectorId:job.id,controlId:control.id},trigger.run,trigger.changed);
   }

@@ -48,6 +48,10 @@ test('calendar folding, leap-day rollover, line injection and single-recipient T
  assert.match(ics,/DTEND;VALUE=DATE:20280301/);assert.doesNotMatch(ics,/\nATTENDEE/);
  assert.ok(ics.split('\r\n').every(line=>Buffer.byteLength(line)<=75));
  assert.equal(chatDraft('a@b.uk,c@d.uk',url),null);
+ assert.equal(chatDraft('a@b.uk;c@d.uk',url,'recheck'),null);
+ const recheck=new URL(chatDraft('admin@example.invalid',url,'recheck')!);
+ assert.equal(recheck.searchParams.get('users'),'admin@example.invalid');
+ assert.equal(recheck.searchParams.get('message'),'Please review the connection and request a fresh check in RegPilot. Workspace access is required. '+url);
  const draft=new URL(chatDraft('alex+review@example.invalid',url)!);
  assert.equal(draft.host,'teams.microsoft.com');assert.ok(draft.searchParams.get('message')!.includes(url));
 });

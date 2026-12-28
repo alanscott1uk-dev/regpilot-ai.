@@ -108,6 +108,12 @@ export function CompletionPanel({organizationId,taskId,currentStatus,busy,reques
       {readiness.receipt.notes&&<p><strong>Recorded outcome</strong><br/>{readiness.receipt.notes}</p>}
       {readiness.receipt.source&&<div className={styles.completionProvenance}><p>Source at completion: <strong>{readiness.receipt.source.title}</strong> · Version {readiness.receipt.source.version}</p><span>Checked {formattedDate(readiness.receipt.source.lastCheckedAt)} UTC · Reviewed {formattedDate(readiness.receipt.source.reviewedAt)} UTC</span><code>{readiness.receipt.source.contentHash}</code>{safeWorkSource(readiness.receipt.source.url)&&<a href={safeWorkSource(readiness.receipt.source.url)!} target="_blank" rel="noopener noreferrer">Source publication ↗</a>}</div>}
       {readiness.receipt.control&&<p>Control at completion: <strong>{readiness.receipt.control.title}</strong> · Version {readiness.receipt.control.version}</p>}
+      {readiness.receipt.monitor&&<div className={styles.completionProvenance}>
+       <p><strong>Connected evidence at sign-off</strong></p>
+       <p>{readiness.receipt.monitor.checkCount} {readiness.receipt.monitor.checkCount===1?'check passed':'checks passed'} · Read {formattedDate(readiness.receipt.monitor.sourceAt)} UTC</p>
+       <dl><dt>Collection ID</dt><dd>{readiness.receipt.monitor.runId}</dd>
+        <dt>Reading fingerprint</dt><dd>{readiness.receipt.monitor.resultHash}</dd></dl>
+      </div>}
       {readiness.receipt.assessment&&<p>Accepted assessment at completion: reviewed {formattedDate(readiness.receipt.assessment.reviewedAt)} UTC · Review due {formattedDate(readiness.receipt.assessment.validUntil)} UTC.</p>}
       <ul>{readiness.receipt.evidence.map(file=><li key={file.id}><strong>{file.filename}</strong><span>Review version {file.reviewVersion} · {formattedDate(file.reviewedAt)} UTC</span><span>Reviewer ID: {file.reviewerId}</span><code>{file.sha256}</code></li>)}</ul>
       <dl><dt>Record ID</dt><dd>{readiness.completed.eventId}</dd><dt>Record fingerprint</dt><dd>{readiness.completed.proofHash}</dd></dl>

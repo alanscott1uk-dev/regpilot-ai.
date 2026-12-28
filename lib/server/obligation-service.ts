@@ -1,3 +1,4 @@
+import {monitorCheck} from './monitor-check';
 import {leaverTask} from "./leaver-follow-up";
 import { can } from "../permissions.mjs";
 import { db } from "./db";
@@ -74,6 +75,8 @@ export async function changeObligationStatus(ctx: AuthorizedContext, id: string,
       const latest=await completionAssessment(tx,ctx.organizationId,id);
       if(latest.id!==verifiedAssessmentId)throw new Error("Completion requires a fresh check of the current evidence assessment");
     }
+    const monitor=status==='COMPLETE'?await monitorCheck(tx,ctx.organizationId,existing):null;
+    if(monitor&&!monitor.proof)throw new IntelligenceError(monitor.title+'. '+monitor.message,409);
     const approvedEvidence = status==="COMPLETE" ? await tx.evidence.count({
       where:{organizationId:ctx.organizationId,obligationId:id,scanStatus:"CLEAN",reviewStatus:"APPROVED"}
     }):0;
@@ -89,7 +92,7 @@ export async function changeObligationStatus(ctx: AuthorizedContext, id: string,
         completedAt:status==="COMPLETE"?new Date():null
       }
     });
-    await tx.auditEvent.create({ data: { organizationId: ctx.organizationId, actorId: ctx.userId, action: "obligation.status_changed", entityType: "Obligation", entityId: id, details: { from: existing.status, to: status, completionException:exception,approvedEvidence,assessmentId:verifiedAssessmentId } } });
+    await tx.auditEvent.create({ data: { organizationId: ctx.organizationId, actorId: ctx.userId, action: "obligation.status_changed", entityType: "Obligation", entityId: id, details: { from: existing.status, to: status, completionException:exception,approvedEvidence,assessmentId:verifiedAssessmentId,...(monitor?.proof?{monitor:monitor.proof}:{}) } } });
     return updated;
   });
 }

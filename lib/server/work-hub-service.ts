@@ -1,3 +1,4 @@
+import type {MonitorCheck} from './monitor-check';
 import {workspaceSnapshot} from './workspace-snapshot';
 import {officeTaskKey} from './outlook-tasks';
 import {officeRegistration} from './desk-config';
@@ -165,9 +166,11 @@ export async function workTask(ctx:AuthorizedContext,id:string) {
   const sourceObservations=(isAdmin||task.assigneeId===ctx.userId)&&task.category==='Automated evidence follow-up'&&task.connectorId&&task.controlId
    ?await taskObservations(tx,{organizationId:ctx.organizationId,id,controlId:task.controlId,connectorId:task.connectorId}):null;
   const safeTask={...task,changeAction:isAdmin||task.assigneeId===ctx.userId?task.changeAction:null};
+  let monitor:MonitorCheck|null=null;
   const observed=(await progressRows(tx,ctx,[id],isAdmin)).get(id)!,progress=progressFor(task,observed,actor.role);
   if(!task.changeAction&&!task.auditRequest&&!task.accessItem&&task.status!=='COMPLETE'){
    const proofTask=await completionTaskRecord(tx,ctx,id),proof=await completionContext(tx,ctx,proofTask,actor.role);
+   if(sourceObservations)monitor=proof.monitor;
    progress.completion={checked:true,ready:proof.blockers.length===0&&proof.evidence.length>0,blockers:proof.blockers};
   }
   if(progress.assessment){
@@ -180,7 +183,10 @@ export async function workTask(ctx:AuthorizedContext,id:string) {
   const timed=(isAdmin||task.assigneeId===ctx.userId)&&!!await tx.auditEvent.findFirst({where:{
     organizationId:ctx.organizationId,entityType:'TaskTimeComparison',entityId:id,action:'timing.start'
   },select:{id:true}});
-  return {timed,sourceObservations,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50).map(({uploadedById,...f})=>({
+  return {timed,sourceObservations,monitor:monitor?{
+    state:monitor.state,title:monitor.title,message:monitor.message,failed:monitor.failed,unknown:monitor.unknown,total:monitor.total,
+    capturedAt:monitor.capturedAt,expiresAt:monitor.expiresAt,findings:monitor.findings,request:isAdmin?monitor.request:null
+   }:null,integrationReceipts,organizationId:ctx.organizationId,task:{...safeTask,evidence:evidence.slice(0,50).map(({uploadedById,...f})=>({
     ...f,canReview:isAdmin&&!!uploadedById&&uploadedById!==ctx.userId&&f.scanStatus==='CLEAN'&&f.reviewStatus==='PENDING_REVIEW'
    }))},evidenceLimited:evidence.length>50,history:history.slice(0,30),historyLimited:history.length>30,
    relatedRisks,relatedRisksLimited:riskLinks.length>10,

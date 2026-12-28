@@ -5,7 +5,7 @@ import css from './desk.module.css';
 export type GuideProps={
  actorId:string;items:DayItem[]|null;error:string;today:string;writable:boolean;admin?:boolean;
  counts:Record<string,number|undefined>;retry:()=>void;openTask:(id:string)=>void;
- openFolder:(key:'mine'|'review'|'overdue'|'gaps'|'open')=>void;newTask:()=>void;office:()=>void;
+ openFolder:(key:'mine'|'review'|'overdue'|'gaps'|'sources'|'open')=>void;newTask:()=>void;office:()=>void;
 };
 
 export function DayGuide({actorId,items,error,today,writable,admin,counts,retry,openTask,openFolder,newTask,office}:GuideProps){
@@ -30,7 +30,7 @@ export function DayGuide({actorId,items,error,today,writable,admin,counts,retry,
         <time dateTime={first.dueDate.slice(0,10)} data-late={first.dueDate.slice(0,10)<today}>{dueLabel(first.dueDate,today)}</time>
        </div>
        <h2>{first.title}</h2>
-       <p>{guideStep(first.workflow,writable).hint}</p>
+       <p>{first.category==='Automated evidence follow-up'?'Check the latest reading and see what needs fixing.':guideStep(first.workflow,writable).hint}</p>
        <button type="button" className={css.primary} onClick={()=>openTask(first.id)}>{waiting?'Check task status':first.status==='IN_PROGRESS'?'Continue my task':'Open my task'} <span aria-hidden="true">→</span></button>
       </div>
       <div className={css.upcoming}>
@@ -54,6 +54,7 @@ export function DayGuide({actorId,items,error,today,writable,admin,counts,retry,
      <h2>Across the team</h2>
      {([['overdue','Overdue','Past the team’s due date'],['review','Needs review','Files or decisions to check'],['gaps','Missing evidence','No independently approved file']] as const).map(([k,label,hint])=>
       <button key={k} onClick={()=>openFolder(k)}><b>{counts[k]??'…'}</b><span>{label}<small>{hint}</small></span><span aria-hidden="true">›</span></button>)}
+     {!!counts.sources&&<button onClick={()=>openFolder('sources')}><b>{counts.sources}</b><span>Control follow-ups<small>{admin?'Open tasks from connected systems':'Checks assigned to you'}</small></span><span aria-hidden="true">›</span></button>}
      <button onClick={()=>openFolder('open')}>Open team inbox <span aria-hidden="true">→</span></button>
     </section>
    </div>}

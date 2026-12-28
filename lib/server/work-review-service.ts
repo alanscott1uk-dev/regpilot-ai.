@@ -1,3 +1,4 @@
+import {monitorCheck,storedMonitorIntact} from './monitor-check';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {db} from './db';
@@ -17,7 +18,7 @@ import {WORK_REVIEW_PAGE_SIZE,WORK_REVIEW_SCOPE,parseWorkReviewFollowUp,parseWor
 const VERIFIED='work.review_verified',FOLLOW_UP='work.review_follow_up_created',HISTORY_BOUND=200;
 const id=z.string().uuid(),sha=z.string().regex(/^[a-f0-9]{64}$/),iso=z.string().datetime();
 const findingSchema=z.object({code:z.string(),message:z.string(),href:z.string(),label:z.string()});
-const proofSchema=completionReceiptSchema.pick({source:true,control:true,assessment:true,evidence:true}).extend({
+const proofSchema=completionReceiptSchema.pick({source:true,control:true,assessment:true,evidence:true,monitor:true}).extend({
  task:z.object({id,title:z.string(),category:z.string(),ownerName:z.string(),assigneeId:id.nullable(),dueDate:z.string(),updatedAt:iso})
 });
 const verificationSchema=z.object({format:z.literal('regpilot-work-verification'),version:z.literal(1),organizationId:id,originalTaskId:id,
@@ -49,8 +50,8 @@ const href=(ctx:AuthorizedContext,path:string,taskId?:string)=>path+'?organizati
 const finding=(code:string,message:string,url='',label=''):Finding=>({code,message,href:url,label});
 const details=(row:AuditRow)=>row.details&&typeof row.details==='object'&&!Array.isArray(row.details)?row.details as Record<string,Prisma.JsonValue>:{};
 function originalProof(original:SavedCompletion):Proof {
- const {task,source,control,assessment,evidence}=original.receipt;
- return {task:{id:task.id,title:task.title,category:task.category,ownerName:task.ownerName,assigneeId:task.assigneeId,dueDate:task.dueDate,updatedAt:task.updatedAtBefore},source,control,assessment,evidence};
+ const {task,source,control,assessment,evidence,monitor}=original.receipt;
+ return {task:{id:task.id,title:task.title,category:task.category,ownerName:task.ownerName,assigneeId:task.assigneeId,dueDate:task.dueDate,updatedAt:task.updatedAtBefore},source,control,assessment,evidence,...(monitor?{monitor}:{})};
 }
 function currentProof(current:CompletionContext,files:CompletionContext['evidence']):Proof {
  const task=current.task;
@@ -156,9 +157,20 @@ async function changes(tx:Prisma.TransactionClient,ctx:AuthorizedContext,task:Co
  const control=task.managedControl;
  if(proof.control?(!control||control.id!==proof.control.id||control.version!==proof.control.version||control.title!==proof.control.title||control.enabled!==proof.control.enabled):!!control)findings.push(finding('CONTROL_CHANGED','The control configuration changed. Check its scope, ownership and schedule; a version change does not establish control failure.',href(ctx,'/team/operations'),'Review control configuration'));
  if(task.title!==proof.task.title||task.category!==proof.task.category||task.assigneeId!==proof.task.assigneeId||task.ownerName!==proof.task.ownerName||task.dueDate.toISOString().slice(0,10)!==proof.task.dueDate)findings.push(finding('TASK_CONTEXT_CHANGED','The task title, category, recorded owner or deadline changed after this proof was recorded.',href(ctx,'/team/work',task.id),'Review task context'));
+ const monitor=await monitorCheck(tx,ctx.organizationId,task);
+ const bound=proof.monitor,current=monitor?.proof;
+ const monitorLink=href(ctx,'/team/operations')+'&view=connections';
+ if(monitor&&!current)findings.push(finding('MONITOR_'+monitor.state,monitor.title+'. '+monitor.message,monitorLink,'Open connections'));
+ else if(bound||current){
+  if(!bound||!current||bound.scopeHash!==current.scopeHash||bound.connectorId!==current.connectorId||
+   bound.controlId!==current.controlId||bound.linkId!==current.linkId||bound.version!==current.version||bound.coverageHash!==current.coverageHash)
+   findings.push(finding('MONITOR_SCOPE_CHANGED','The original monitoring scope needs a fresh review.',monitorLink,'Open connections'));
+  else if(!await storedMonitorIntact(tx,ctx.organizationId,bound))
+   findings.push(finding('MONITOR_RECORD_CHANGED','The reading used for completion could not be verified.',monitorLink,'Open connections'));
+ }
  // A successful source poll alone is not a new finding or new work request. Freshness is still fenced.
  const sourceState=source?{id:source.id,contentHash:source.contentHash,version:source.version,reviewStatus:source.reviewStatus,reviewedAt:source.reviewedAt,capturedById:source.capturedById,reviewerId:source.reviewerId,fresh:sourceFresh,integrity:sourceIntegrity}:null;
- const observationHash=hashValue(wire({task:{id:task.id,title:task.title,category:task.category,assigneeId:task.assigneeId,ownerName:task.ownerName,dueDate:task.dueDate,originKey:task.originKey},files,assessment:assessment?{id:assessment.id,status:assessment.status,version:assessment.version,inputHash:assessment.inputHash,resultHash:assessment.resultHash,reviewerId:assessment.reviewerId,reviewedAt:assessment.reviewedAt,validUntil:assessment.validUntil,current:assessmentCurrent}:null,source:sourceState,control,people,findings}));
+ const observationHash=hashValue(wire({task:{id:task.id,title:task.title,category:task.category,assigneeId:task.assigneeId,ownerName:task.ownerName,dueDate:task.dueDate,originKey:task.originKey},files,assessment:assessment?{id:assessment.id,status:assessment.status,version:assessment.version,inputHash:assessment.inputHash,resultHash:assessment.resultHash,reviewerId:assessment.reviewerId,reviewedAt:assessment.reviewedAt,validUntil:assessment.validUntil,current:assessmentCurrent}:null,source:sourceState,control,people,findings,...(monitor?{monitor:current?.coverageHash??monitor.state}:{})}));
  return {findings,observationHash};
 }
 

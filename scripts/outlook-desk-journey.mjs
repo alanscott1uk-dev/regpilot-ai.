@@ -10,6 +10,7 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 const {assuranceFixture}=await import('../tests/helpers/assurance-fixture.ts');
 import {fixturePdf} from '../tests/helpers/pdf-fixture.mjs';
+const {monitorFixture,monitoringEnv}=await import('../tests/helpers/desk-monitor.ts');
 const {db}=await import('../lib/server/db.ts');
 
 const database=new URL(process.env.DATABASE_URL);
@@ -88,11 +89,11 @@ async function account(user,width){
  return page;
 }
 async function layout(page,name){
- const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('section[aria-label="Outlook tasks"],article,main')].some(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+2));
+ const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"],article,main')].some(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+2));
  assert.equal(overflow,false,'overflow '+name);
  if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({path:'node_modules/axe-core/axe.min.js'});
  const findings=await page.evaluate(async()=>{
-  const result=await window.axe.run(document.querySelector('section[aria-label="Outlook tasks"]'),
+  const result=await window.axe.run(document.querySelector('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"]'),
    {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
   return result.violations.map(v=>[v.id,v.nodes.map(n=>n.target)]);
  });
@@ -193,6 +194,89 @@ async function journey(width){
  console.log('Passed from sign-in denial to reviewed completion and replay at width',width);
  await reviewer.context().close();await staff.context().close();
 }
+async function controlJourney(){
+ Object.assign(process.env,monitoringEnv,{SUPABASE_URL:local});
+ const m=await monitorFixture(f);
+ const open=async(user,width)=>{
+  const page=await account(user,width);
+  await page.getByRole('button',{name:/Control follow-ups/}).click();
+  await page.locator('section[aria-label="Work list"]').getByText(m.task.title,{exact:true}).first().click();
+  const panel=page.getByRole('region',{name:'Latest control check'});
+  await panel.getByText('One check failed',{exact:true}).waitFor();
+  await panel.getByText(/Remove the unexpected access/).waitFor();
+  return {page,panel};
+ };
+ const {page:staff,panel}=await open(f.editor,320);
+ assert.equal(await panel.getByRole('button',{name:/Check again/}).count(),0);
+ await panel.getByText('Ask an administrator in Teams').click();
+ const send=button(panel,'Open Teams draft');
+ assert.equal(await send.isDisabled(),true);
+ const menu=panel.getByRole('combobox',{name:'Administrator'});
+ assert.deepEqual((await menu.locator('option').allTextContents()).slice(1).sort(),[f.admin.email,f.owner.email].sort());
+ await menu.selectOption(f.admin.email);
+ // Intercept the draft before any external navigation. Check the exact recipient and content.
+ await staff.evaluate(()=>{window.open=(url)=>{window.capturedDraft=url;return null;};});
+ await send.click();
+ const draft=new URL(await staff.evaluate(()=>window.capturedDraft));
+ const link=origin+'/team/desk?'+new URLSearchParams({organizationId:f.a.id,taskId:m.task.id});
+ assert.equal(draft.origin,'https://teams.microsoft.com');
+ assert.equal(draft.searchParams.get('users'),f.admin.email);
+ assert.equal(draft.searchParams.get('message'),'Please review the connection and request a fresh check in RegPilot. Workspace access is required. '+link);
+ await layout(staff,'source-owner-320');
+ await panel.getByText('Ask an administrator in Teams').click();
+ const pdf=fixturePdf([['Access list for a fictional permission change.']]);
+ await staff.getByLabel('Choose PDF or Word evidence').setInputFiles({name:'permissions.pdf',mimeType:'application/pdf',buffer:pdf});
+ await button(staff,'Attach evidence').click();
+ await staff.getByText(/File received/).waitFor();
+ const {page:cooling,panel:limited}=await open(f.admin,390);
+ assert.equal(await limited.getByRole('button',{name:/Check again after/}).isDisabled(),true);
+ await layout(cooling,'source-cooldown-390');
+ await cooling.context().close();
+ await db.evidenceConnector.update({where:{id:m.connectorId},data:{lastSuccessAt:new Date(Date.now()-360000)}});
+ const admin=await account(f.admin,1360);
+ await admin.goto(link);
+ const adminPanel=admin.getByRole('region',{name:'Latest control check'});
+ await button(adminPanel,'Check again').waitFor();
+ assert.equal(await adminPanel.getByText('Ask an administrator in Teams').count(),0);
+ await layout(admin,'source-admin-1360');
+ await button(admin,'Inspect file ↓').click();
+ const [download]=await Promise.all([admin.waitForEvent('download'),button(admin,'Download verified original').click()]);
+ assert.deepEqual(await readFile(await download.path()),pdf);
+ await admin.locator('select[name=decision]').selectOption('APPROVED');
+ await admin.getByLabel('Why did you choose this?').fill('The original matches our fictional access record for this test.');
+ await admin.getByLabel(/I reviewed this original/).check();
+ await button(admin,'Save independent review').click();
+ await admin.getByText(/File review saved/).waitFor();
+ await adminPanel.getByText('One check failed',{exact:true}).waitFor();
+ assert.equal(await button(admin,'Complete with verified evidence').count(),0);
+ const [response]=await Promise.all([
+  admin.waitForResponse(r=>r.url()===origin+'/api/workspace/connectors/'+m.connectorId&&r.request().method()==='PATCH'),
+  button(adminPanel,'Check again').click()
+ ]);
+ assert.equal(response.status(),200);
+ await adminPanel.getByText('Check requested',{exact:true}).waitFor();
+ assert.equal(await button(adminPanel,'Check again').count(),0);
+ assert.equal(await db.auditEvent.count({where:{entityId:m.connectorId,action:'connector.manual_due'}}),1);
+ const run=await m.collect('PASS');
+ // Move the freshness deadline into the warning window without waiting a day.
+ await db.evidenceConnector.update({where:{id:m.connectorId},data:{lastSuccessAt:new Date(Date.now()-23.5*3600000)}});
+ active=staff;
+ await staff.bringToFront();
+ await staff.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await panel.getByText('Latest checks passed').waitFor();
+ await panel.getByText('Less than an hour left.').waitFor();
+ await layout(staff,'source-recovered-320');
+ assert.equal((await db.obligation.findUniqueOrThrow({where:{id:m.task.id}})).status,'OPEN');
+ await staff.getByLabel('What was completed?').fill('Rechecked access and verified the reviewed permission list.');
+ await staff.getByLabel(/I have checked the selected/).check();
+ await button(staff,'Complete with verified evidence').click();
+ await staff.getByText('Completion record saved',{exact:true}).waitFor();
+ await staff.getByText('Inspect completion record',{exact:true}).click();
+ await staff.getByText(run.resultHash,{exact:true}).waitFor();
+ assert.deepEqual(errors,[]);
+ console.log('Passed mobile assignment, Teams draft and deep link, independent review, failed check, retest, expiry warning, recovery and receipt');
+ await admin.context().close();await staff.context().close();
+}
 try{
  await mkdir('artifacts',{recursive:true});
  await listen(services,55321);await listen(scanner,55323);
@@ -201,7 +285,7 @@ try{
  await db.user.update({where:{id:f.ed.userId},data:{email:'alex.'+f.a.id.slice(0,5)+'@example.invalid'}});
  f.editor.email='alex.'+f.a.id.slice(0,5)+'@example.invalid';
  process.env.REGPILOT_AI_ALLOWED_EMAILS+=','+f.editor.email;
- const env={PATH:process.env.PATH,HOME:process.env.HOME,DATABASE_URL:database.href,NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',
+ const env={...monitoringEnv,SUPABASE_URL:local,PATH:process.env.PATH,HOME:process.env.HOME,DATABASE_URL:database.href,NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',
   NEXT_PUBLIC_SUPABASE_URL:local,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'local-test-only',SUPABASE_SECRET_KEY:'fixture',
   REGPILOT_WORKSPACE_ENABLED:'true',REGPILOT_EVIDENCE_ENABLED:'true',REGPILOT_EVIDENCE_BUCKET:'fixture',
   REGPILOT_CLAMD_HOST:'127.0.0.1',REGPILOT_CLAMD_PORT:'55323',REGPILOT_AI_ALLOWED_EMAILS:process.env.REGPILOT_AI_ALLOWED_EMAILS,
@@ -225,6 +309,7 @@ try{
  await button(editor,'Enter a task by hand').click();
  await editor.getByLabel('What needs doing?').waitFor();
  console.log('Passed viewer and unconfigured workspace checks');
+ await controlJourney();
 } catch(e){
  if(active&&!active.isClosed()){
   await active.screenshot({path:'artifacts/outlook-error.png'});

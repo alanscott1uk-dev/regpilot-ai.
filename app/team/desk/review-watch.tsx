@@ -3,16 +3,17 @@ import {useEffect,useRef,useState} from 'react';
 import css from './desk.module.css';
 
 type Snapshot={
+ monitor?:{state:string;capturedAt:string|null;expiresAt:string|null}|null;
  organizationId:string;workflow:{stage:string;actor:string};
  task:{id:string;updatedAt:string;evidence:{id:string;reviewVersion:number}[]}
 };
 type Props={current:Snapshot;busy:boolean;refresh:()=>void;
  request:(url:string,init:RequestInit)=>Promise<Snapshot>};
 const revision=(r:Snapshot)=>JSON.stringify([
- r.task.updatedAt,r.workflow.stage,r.workflow.actor,r.task.evidence.map(file=>[file.id,file.reviewVersion])
+ r.monitor??null,r.task.updatedAt,r.workflow.stage,r.workflow.actor,r.task.evidence.map(file=>[file.id,file.reviewVersion])
 ]);
 
-// Only mounted on a task waiting for somebody else. Re-read through the
+// Watch for a review decision or a new collection. Re-read through the
 // authenticated task endpoint. A change is a reason to reload, never an approval.
 export function ReviewWatch({current,busy,request,refresh}:Props){
  const root=useRef<HTMLDivElement>(null);

@@ -291,3 +291,20 @@ ul.caution{padding-left:28px}
 .reviewWatch,.mailFields small{font-size:13px;font-weight:400;color:#405873}
 .reviewWatch{margin-top:10px}
 .mailFields{align-items:start}
+.controlCheck{margin:18px 0 8px;padding:16px;border:1px solid #efd1a4;border-radius:12px;background:#fff8ee;color:#643807;overflow-wrap:anywhere;font-size:15px;line-height:1.5}
+.controlCheck[data-state=good]{border-color:#aedacf;color:#124d40;background:#effaf6}
+.controlCheck[data-state=waiting]{border-color:#c7d9ec;color:#224565;background:#f2f7fc}
+.controlHeading,.controlButtons{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.controlHeading strong{font-size:18px}
+.controlHeading span{font-size:13px;font-weight:650}
+.controlCheck p{margin:7px 0}
+.controlCheck ul{margin:10px 0;padding:0;list-style:none}
+.controlCheck li{padding:10px 0;border-top:1px solid #613a1126}
+.controlCheck small{display:block;font-size:13px}
+.controlButtons{justify-content:flex-start;margin-top:14px}
+.controlButtons button{min-height:44px;white-space:normal;line-height:1.35;max-width:100%}
+.controlButtons button:disabled{opacity:1;background:#f6f7fa;color:#536071;border:1px solid #ced5dd;cursor:default}
+.askAdmin{margin-top:10px}
+.askAdmin summary{font-weight:650;cursor:pointer;line-height:1.5;padding:10px 0}
+.askAdmin label{display:block;font-weight:600}
+.askAdmin select,.askAdmin button{display:block;min-height:44px;max-width:100%;margin:6px 0 10px;padding:8px;background:#fff;color:#183854;border-radius:8px;border:1px solid #91a6b8}

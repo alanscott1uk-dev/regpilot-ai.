@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {workspaceHref} from '../../../lib/client/workspace-context';
 import {calendarDays,flagList,folders,researchLinks,shiftMonth,type Folder} from '../../../lib/work-desk';
-import {safeWorkSource} from '../../../lib/work-hub.mjs';
+import {safeWorkSource,workUuid} from '../../../lib/work-hub.mjs';
 import type {workInbox,workTask,planWork} from '../../../lib/server/work-hub-service';
 import {DocumentReader} from '../evidence/document-reader';
 import {CompletionPanel} from '../work/completion-panel';
@@ -11,6 +11,7 @@ import {searchTools,toolGroups} from '../../components/workspace-tools';
 import {ActionReceipt} from './action-review';
 import {TaskTimer,WeeklyPanel} from './weekly';
 import {findActions,guideStep,shiftDay,dueLabel} from '../../../lib/desk-guide';
+import {MonitorGuide} from './monitor-guide';
 import {ReviewWatch} from './review-watch';
 import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
@@ -43,14 +44,19 @@ function Icon({name}:{name:string}){return <svg width="18" height="18" viewBox="
 
 export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request,requestResponse,capture}:Props){
  const href=(path:string,values:Record<string,string>={})=>workspaceHref(path,org,values);
- const [folder,setFolder]=useState<Folder>(startWithDay?'mine':'open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
+ const [initialTask]=useState(()=>{
+  if(!startWithDay||typeof window==='undefined')return '';
+  const params=new URLSearchParams(window.location.search),value=params.get('taskId')||'';
+  return params.get('organizationId')===org&&workUuid(value)?value:'';
+ });
+ const [folder,setFolder]=useState<Folder>(initialTask?'open':startWithDay?'mine':'open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
  const [day,setDay]=useState(''),[sort,setSort]=useState(startWithDay?'due':'recent'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[q,setQ]=useState('');
  const [flags,setFlags]=useState<string[]>([]),flagKey='regpilot:desk:'+user+':'+org;
  const [selected,select]=useState(''),[serial,reload]=useState(0),[notice,tell]=useState(''),[failure,fail]=useState('');
  const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>(startWithDay?'read':'list');
  const [creating,compose]=useState(false),[tools,launch]=useState(false),[find,filterTools]=useState('');
- const [service,changeService]=useState<Service|'morning'|'weekly'|null>(startWithDay?'morning':null);
- const [linked,link]=useState(''),[generation,restart]=useState(0);
+ const [service,changeService]=useState<Service|'morning'|'weekly'|null>(startWithDay&&!initialTask?'morning':null);
+ const [linked,link]=useState(initialTask),[generation,restart]=useState(0);
  const [officeKey,markOffice]=useState(''),[existing,existingId]=useState('');
  const [draft,edit]=useState({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});
  const [list,setList]=useState<{key:string;data:Inbox}|null>(null),[detail,setDetail]=useState<{key:string;data:Detail}|null>(null);
@@ -68,6 +74,15 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  const endpoint='/api/workspace/work?'+params,listKey=serial+endpoint;
  const data=list?.key===listKey?list.data:null;
  const id=linked||data?.items.find(t=>t.id===selected)?.id||data?.items[0]?.id||'';
+ useEffect(()=>{
+  // Keep a link opened from Teams tied to the visible task, even after switching folders.
+  if(!initialTask)return;
+  const url=new URL(window.location.href);
+  if(url.searchParams.get('organizationId')===org&&url.searchParams.get('taskId')===initialTask&&linked!==initialTask){
+   url.searchParams.delete('taskId');
+   window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+  }
+ },[initialTask,linked,org]);
  const detailKey=org+':'+id+':'+serial;
  const current=!readError&&detail?.key===detailKey?detail.data:null;
  const task=current?.task;
@@ -277,7 +292,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
      <button aria-label={'Flag '+row.title} disabled={busy} className={css.flag} aria-pressed={flags.includes(row.id)} onClick={()=>flag(row.id)}><Icon name="flagged"/></button>
     </article>)}
     <div className={css.pages}><button disabled={busy||data.page<=1} onClick={()=>{link('');setPage(data.page-1);select('');}}>Previous</button>
-     <span>{data.total} tasks · {data.page}/{data.pages}</span>
+     <span>{data.total} {data.total===1?'task':'tasks'} · {data.page}/{data.pages}</span>
      <button disabled={busy||data.page>=data.pages} onClick={()=>{link('');setPage(data.page+1);select('');}}>Next</button></div>
    </>}
   </section>
@@ -318,10 +333,15 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       <div className={css.actions}><button className={css.primary} disabled={!writable||busy}>{busy?'Saving…':'Create task'}</button><button type="button" disabled={busy} onClick={()=>openService('morning')}>Back to my day</button></div>
     </form>:readError?<p role="alert">{readError}</p>:!task||!current?<p>{id?'Loading task…':'Select a task to read it here.'}</p>:
     <article key={task.id+task.updatedAt} className={css.letter} onChangeCapture={e=>{e.currentTarget.dataset.edited="true";}}>
-     <small>{task.category} · {task.status==='COMPLETE'?'Completed':dueLabel(task.dueDate,today)}</small><h2>{task.title}</h2>
+     <small>{task.category} · {task.status==='COMPLETE'?'Completed':dueLabel(task.dueDate,today)}</small><h2>{current.monitor?task.title.replace(/^Review connected evidence: /,''):task.title}</h2>
      <div className={css.by}><i>{initial(task.ownerName)}</i><div><b>{task.ownerName}</b><br/>Internal target {format(task.dueDate)} · Updated {format(task.updatedAt)}</div></div>
-     {task.notes&&<p className={css.notes}>{task.notes}</p>}
-     {current.sourceObservations&&<aside className={css.reason} aria-label="Why this was flagged">
+     {task.notes&&!current.monitor&&<p className={css.notes}>{task.notes}</p>}
+     {current.monitor&&<MonitorGuide result={current.monitor} org={org} admin={admin} request={request}
+      busy={busy} begin={begin} end={end} taskId={task.id}
+      recipients={writable&&!admin?members.filter(m=>m.role==='OWNER'||m.role==='ADMIN').map(m=>m.user.email):[]}
+      openMonitor={()=>openService('monitor')}/>}
+     {current.monitor&&<ReviewWatch current={current} busy={busy} request={request} refresh={refresh}/>}
+     {current.sourceObservations&&!current.monitor&&<aside className={css.reason} aria-label="Why this was flagged">
       <strong>Why this was flagged</strong>
       {reading?<><p>{finding?finding.label:reading.changed?'The recorded checks changed.':'A connected check needs review.'}</p>
         {finding&&<p>{finding.nextStep}</p>}
@@ -337,13 +357,13 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       <strong>Is this the right task?</strong><p>Check the title and owner before choosing your file.</p>
       <button className={css.primary} onClick={()=>jump('task-upload')}>Go to files ↓</button>
      </section>}
-     {!attachMode&&next&&<section className={css.step} aria-label="Next step">
+     {!attachMode&&next&&(!current.monitor||current.monitor.state==='PASS'||next.target==='task-files')&&<section className={css.step} aria-label="Next step">
       <strong>{next.step}</strong><p>{next.hint}</p>
       {next.target&&((next.target!=='task-files')||(requestResponse&&capture&&task.evidence.some(e=>e.canReview)))?
        <button className={css.primary} disabled={busy} onClick={()=>jump(next.target!)}>{next.target==='task-files'?'Inspect file':next.target==='task-upload'?'Go to files':'See completion check'} ↓</button>:
        current.workflow.canAct&&writable?<a href={current.workflow.href}>{current.workflow.label} →</a>:
        <button className={css.secondary} onClick={()=>jump('task-progress')}>See task progress ↓</button>}
-      {writable&&current.workflow.actor!=='you'&&['FILE_REVIEW','ASSESSMENT_REVIEW'].includes(current.workflow.stage)&&
+      {!current.monitor&&writable&&current.workflow.actor!=='you'&&['FILE_REVIEW','ASSESSMENT_REVIEW'].includes(current.workflow.stage)&&
        <ReviewWatch current={current} busy={busy} request={request} refresh={refresh}/>}
      </section>}
      <div className={css.actions}>
@@ -396,8 +416,9 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       </form>}
      </section>
      {current.sourceObservations&&<section className={css.guidance}>
-      <strong>Connected evidence</strong>
-      {current.sourceObservations.items.slice(0,3).map((r,i)=><details key={r.runId} open={i===0}>
+      <strong>Linked readings and notes</strong>
+      {current.monitor&&task.notes&&<details><summary>Why this task opened</summary><p className={css.notes}>{task.notes}</p></details>}
+      {current.sourceObservations.items.slice(0,3).map((r,i)=><details key={r.runId} open={!current.monitor&&i===0}>
        <summary>{format(r.capturedAt)} · {r.exceptionCount} of {r.checkCount} need review</summary>
        {r.exceptions.map((c,k)=><p key={k}><b>{c.status} · {c.label}</b><br/>{c.nextStep}</p>)}
        {r.changes.map((c,k)=><p key={k}>{c.label} · {c.before===c.after?'Value changed':c.before+' → '+c.after}</p>)}
@@ -408,7 +429,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       <button className={css.secondary} onClick={()=>openService('monitor')}>Check current readings</button>
      </section>}
      <div id="task-progress" tabIndex={-1}><TaskProgress data={current} canInvite={admin}/></div>
-     <div id="task-completion" tabIndex={-1}><CompletionPanel organizationId={org} taskId={id} currentStatus={task.status} busy={busy} request={request} beginAction={begin} endAction={end} onStatusChanged={refresh} onCompleted={()=>{tell('Task completed.');refresh();}}/></div>
+     <div id="task-completion" tabIndex={-1}><CompletionPanel organizationId={org} taskId={id} currentStatus={task.status} busy={busy} request={request} beginAction={begin} endAction={end} onStatusChanged={refresh} onCompleted={()=>{link(id);tell('Task completed.');refresh();}}/></div>
      <details><summary>Activity history</summary>{current.history.map(event=><p key={event.id}>{format(event.createdAt)} · {event.action.replaceAll('_',' ')}</p>)}{current.historyLimited&&<small>Showing the latest 30 events.</small>}</details>
     </article>}
   </main>

@@ -1,6 +1,6 @@
 import type {WorkFlow} from './work-hub.mjs';
 
-export type DayItem={id:string;title:string;assigneeId:string|null;dueDate:string;status:string;workflow:WorkFlow};
+export type DayItem={category?:string;id:string;title:string;assigneeId:string|null;dueDate:string;status:string;workflow:WorkFlow};
 
 // Keep approval and completion authority in the verified server workflow.
 export function guideStep(flow:WorkFlow,writable:boolean){

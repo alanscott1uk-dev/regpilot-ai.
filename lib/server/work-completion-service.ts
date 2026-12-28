@@ -1,3 +1,4 @@
+import {monitorCheck,monitorProofSchema,type MonitorCheck} from './monitor-check';
 import {leaverTask} from "./leaver-follow-up";
 import {Prisma,type AssuranceAssessment} from '@prisma/client';
 import {z} from 'zod';
@@ -37,6 +38,7 @@ export const completionReceiptSchema=z.object({
  format:z.literal('regpilot-work-completion'),version:z.literal(1),organizationId:id,
  task:z.object({id,title:z.string(),category:z.string(),ownerName:z.string(),assigneeId:id.nullable(),dueDate:z.string(),statusBefore:z.enum(['OPEN','IN_PROGRESS']),updatedAtBefore:iso}),
  completedAt:iso,completedById:id,notes:z.string().min(20).max(500),
+ monitor:monitorProofSchema.optional(),
  source:z.object({id,sourceId:z.string(),title:z.string(),url:z.string(),contentHash:sha,version:z.number().int().positive(),lastCheckedAt:iso,reviewedAt:iso.nullable(),reviewerId:id,capturedById:id}).nullable(),
  control:z.object({id,title:z.string(),version:z.number().int().positive(),enabled:z.boolean()}).nullable(),
  assessment:z.object({id,version:z.number().int().positive(),inputHash:sha,resultHash:sha,reviewedAt:iso,reviewerId:id,validUntil:iso}).nullable(),
@@ -54,7 +56,7 @@ export type CompletionReadiness={
  completed:{eventId:string;completedAt:string;proofHash:string;evidenceCount:number}|null;
  receipt:CompletionReceipt|null;scope:string;
 };
-export type CompletionContext={task:Task;actorRole:string;blockers:Blocker[];evidence:EvidenceRow[];assessment:AssuranceAssessment|null;source:SourceRow|null;participants:Participant[];token:string};
+export type CompletionContext={monitor:MonitorCheck|null;task:Task;actorRole:string;blockers:Blocker[];evidence:EvidenceRow[];assessment:AssuranceAssessment|null;source:SourceRow|null;participants:Participant[];token:string};
 type Context=CompletionContext;
 export type SavedCompletion={eventId:string;requestHash:string;actorId:string;receipt:CompletionReceipt;proofHash:string};
 type Saved=SavedCompletion;
@@ -94,7 +96,7 @@ function assessmentForReceipt(assessment:AssuranceAssessment|null):CompletionRec
 /** Shared safe proof projection. Currentness/independence must be checked by completionContext first. */
 export function completionProofSnapshot(current:CompletionContext,files:CompletionEvidence[]) {
  const control=current.task.managedControl;
- return {source:sourceForReceipt(current.source),control:control?{id:control.id,title:control.title,version:control.version,enabled:control.enabled}:null,
+ return {...(current.monitor?.proof?{monitor:current.monitor.proof}:{}),source:sourceForReceipt(current.source),control:control?{id:control.id,title:control.title,version:control.version,enabled:control.enabled}:null,
   assessment:assessmentForReceipt(current.assessment),evidence:files.map(file=>({id:file.id,filename:file.filename,sha256:file.sha256,reviewVersion:file.reviewVersion,reviewedAt:file.reviewedAt!.toISOString(),reviewerId:file.reviewerId!,uploadedById:file.uploadedById!}))};
 }
 export async function verifyCompletionFiles(ctx:AuthorizedContext,files:CompletionEvidence[],storage?:EvidenceObjectStore) {
@@ -117,6 +119,8 @@ export async function completionContext(tx:Prisma.TransactionClient,ctx:Authoriz
  if(task.auditRequest)block('SPECIALIST_WORKFLOW','Submit and independently review this request in the audit request workflow.',link(ctx,'/team/audit-requests'),'Open audit requests');
  if(task.accessItem)block('SPECIALIST_WORKFLOW','Complete the access decision, remediation and verification in the access review workflow.',link(ctx,'/team/access-reviews'),'Open access reviews');
 
+ const monitor=await monitorCheck(tx,ctx.organizationId,task);
+ if(monitor&&!monitor.proof)block('MONITOR_'+monitor.state,monitor.title+'. '+monitor.message,link(ctx,'/team/operations')+'&view=connections','Open connections');
  let assessment:AssuranceAssessment|null=null,source:SourceRow|null=null,files:EvidenceRow[]=[];
  // The existing assessment guard is the authority: this includes source freshness, business context,
  // exact evidence manifests and superseding adverse decisions. Do not replace it with attachment counts.
@@ -148,10 +152,10 @@ export async function completionContext(tx:Prisma.TransactionClient,ctx:Authoriz
   const pending=files.some(file=>file.scanStatus==='CLEAN'&&file.reviewStatus==='PENDING_REVIEW');
   const reviewed=files.some(file=>file.reviewStatus==='APPROVED');
   block(pending?'EVIDENCE_REVIEW_REQUIRED':reviewed?'EVIDENCE_REVIEWER_CHANGED':'EVIDENCE_REQUIRED',pending?'Supporting files are awaiting independent administrator review. Completion does not approve those files.':reviewed?'Approved evidence needs a clean scan and distinct, currently authorised uploader and administrator reviewer. Request a fresh review or upload.':'Add supporting evidence and have a different administrator review it before completing this task.',evidenceHref,pending?'Review pending evidence':'Open task evidence');
-  if(ADMIN.includes(actorRole)&&!reviewCompleted)block('EXCEPTION_WORKFLOW','If supporting evidence cannot be provided, use the separate documented exception workflow and record its rationale.',link(ctx,'/team',task.id),'Open documented exception workflow');
+  if(ADMIN.includes(actorRole)&&!reviewCompleted&&(!monitor||monitor.proof))block('EXCEPTION_WORKFLOW','If supporting evidence cannot be provided, use the separate documented exception workflow and record its rationale.',link(ctx,'/team',task.id),'Open documented exception workflow');
  }
- const token=hashValue(wire({version:1,organizationId:ctx.organizationId,actorId:ctx.userId,actorRole,task,files,assessment:assessment?{...assessment,result:undefined}:null,source,participants:people}));
- return {task,actorRole,blockers,evidence:eligible,assessment,source,participants:people,token};
+ const token=hashValue(wire({version:1,organizationId:ctx.organizationId,actorId:ctx.userId,actorRole,task,files,...(monitor?{monitor:monitor.proof}:{}),assessment:assessment?{...assessment,result:undefined}:null,source,participants:people}));
+ return {task,monitor,actorRole,blockers,evidence:eligible,assessment,source,participants:people,token};
 }
 
 /** Only a receipt for this exact current completion can be shown or replayed after a reopen. */
