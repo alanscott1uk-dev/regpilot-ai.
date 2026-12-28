@@ -1,3 +1,6 @@
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {applyConnectorReaction} from '../lib/server/connector-reactions';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -152,5 +155,82 @@ test('a disabled provider preserves queued events until reactivation instead of 
   assert.equal(await executeAutomationEvent(claimed),'RETRY_SCHEDULED');
   assert.equal((await f.event()).state,'PENDING');assert.equal((await f.event()).attempts,0);
   assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),0);
+ }finally{await f.cleanup();}
+});
+
+test('a crashed worker loses uncommitted effects and the scheduled batch recovers the original observation',async()=>{
+ const f=await fixture();
+ try{
+  await f.collect();const pending=await f.event();
+  const child=spawn(process.execPath,['--import','tsx','tests/helpers/automation-interrupt.ts',pending.id,f.a.id],
+   {env:{...process.env,REGPILOT_INTERRUPT_TEST:pending.id},timeout:20000,stdio:['ignore','ignore','inherit']});
+  const [code]=await once(child,'exit');assert.equal(code,71);
+  const abandoned=await f.event();
+  const lane=()=>db.dispatchLane.findUniqueOrThrow({where:{organizationId_kind:{organizationId:f.a.id,kind:'AUTOMATION'}}});
+  const tasks=()=>db.obligation.count({where:{connectorId:f.saved.id}});
+  const audit=(action:string)=>db.auditEvent.count({where:{organizationId:f.a.id,action}});
+  assert.equal(abandoned.state,'PROCESSING');assert.ok(abandoned.leaseToken);
+  assert.equal((await lane()).leaseToken,abandoned.leaseToken);
+  assert.equal(await tasks(),0);assert.equal(await audit('connector.task_observation'),0);assert.equal(await audit('automation.done'),0);
+  assert.equal((await runAutomationBatch(1,1)).processed,0);
+  // Advance both test leases instead of waiting a minute for the next eligible tick.
+  await db.$transaction([
+   db.automationEvent.update({where:{id:pending.id},data:{leaseUntil:new Date(0)}}),
+   db.dispatchLane.updateMany({where:{organizationId:f.a.id,kind:'AUTOMATION'},data:{leaseUntil:new Date(0)}})
+  ]);
+  const recovered=await runAutomationBatch(1,4);
+  assert.deepEqual(recovered.outcomes,['DONE']);assert.equal(recovered.reclaimed,1);
+  assert.equal(recovered.peakInFlight,1);assert.equal(recovered.dispatches,1);
+  assert.equal((await lane()).leaseToken,null);
+  assert.equal(await executeAutomationEvent(abandoned),'SUPERSEDED');
+  assert.equal((await f.event()).attempts,2);assert.equal((await f.event()).runId,pending.runId);
+  assert.equal(await tasks(),1);assert.equal(await audit('connector.task_observation'),1);assert.equal(await audit('automation.done'),1);
+  assert.equal(await db.connectorRun.count({where:{connectorId:f.saved.id}}),1);assert.equal(f.loads(),1);
+ }finally{await f.cleanup();}
+});
+test('a mismatched lane blocks a valid event and losing the lane at commit rolls back the task',async()=>{
+ const f=await fixture();
+ try{
+  await f.collect();const event=await f.claim(),replacement=randomUUID();
+  const where={organizationId:f.a.id,kind:'AUTOMATION'};
+  await db.dispatchLane.updateMany({where,data:{leaseToken:replacement}});
+  let called=false;
+  assert.equal(await executeAutomationEvent(event,async()=>{called=true;return 'DONE';}),'SUPERSEDED');
+  assert.equal(called,false);
+  assert.equal(await db.dispatchLane.count({where:{...where,leaseToken:replacement}}),1);
+  await db.dispatchLane.updateMany({where,data:{leaseToken:event.leaseToken}});
+  assert.equal(await executeAutomationEvent(event,async (tx,current)=>{
+   const result=await applyConnectorReaction(tx,current);
+   await tx.dispatchLane.updateMany({where,data:{leaseUntil:new Date(0)}});
+   return result;
+  }),'SUPERSEDED');
+  assert.equal((await f.event()).state,'PROCESSING');
+  assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),0);
+  assert.equal(await db.auditEvent.count({where:{organizationId:f.a.id,action:{in:['connector.task_observation','automation.done']}}}),0);
+  assert.equal(await executeAutomationEvent(event),'DONE');
+ }finally{await f.cleanup();}
+});
+test('failure handling uses database attempts and releases the lane with the retry',async()=>{
+ const f=await fixture();
+ try{
+  await f.collect();const event=await f.claim();
+  assert.equal(await executeAutomationEvent({...event,attempts:100},async()=>{throw Error('Transient');}),'RETRY_SCHEDULED');
+  const retry=await f.event();
+  assert.equal(retry.state,'PENDING');assert.equal(retry.attempts,1);assert.equal(retry.leaseToken,null);
+  assert.equal(await db.dispatchLane.count({where:{organizationId:f.a.id,kind:'AUTOMATION',leaseToken:null,leaseUntil:null}}),1);
+  assert.equal((await runAutomationBatch(1,1,Date.now()-1)).processed,0);
+ }finally{await f.cleanup();}
+});
+
+test('one busy workspace drains in order without exceeding the tick limit',async()=>{
+ const f=await fixture();
+ try{
+  for(let i=0;i<5;i++)await f.collect();
+  const first=await runAutomationBatch(3,4);
+  assert.equal(first.processed,3);assert.equal(first.peakInFlight,1);assert.ok(first.limitReached);
+  const second=await runAutomationBatch(6,4);
+  assert.equal(second.processed,2);assert.equal(second.peakInFlight,1);assert.equal(second.limitReached,false);
+  assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),1);
+  assert.equal(await db.auditEvent.count({where:{organizationId:f.a.id,action:'connector.task_observation'}}),5);
  }finally{await f.cleanup();}
 });

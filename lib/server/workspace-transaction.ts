@@ -11,7 +11,7 @@ type IsolationMode='workspace'|'leased-connector';
 // The connector row and its owner/control are locked explicitly. Each connector transaction
 // reads one consistent tenant snapshot without serializable predicate conflicts on other tenants' inserts.
 // Never take its snapshot while waiting on a previous writer for the same organisation.
-export async function transaction<T>(ctx:AuthorizedContext,fn:(tx:Prisma.TransactionClient)=>Promise<T>,serializationAttempts=3,mode:IsolationMode='workspace'):Promise<T> {
+export async function transaction<T>(ctx:AuthorizedContext|Pick<AuthorizedContext,'organizationId'>,fn:(tx:Prisma.TransactionClient)=>Promise<T>,serializationAttempts=3,mode:IsolationMode='workspace'):Promise<T> {
   const lockDeadline=performance.now()+12000;
   let waits=0;
   for(let attempt=0;attempt<serializationAttempts;attempt++) {

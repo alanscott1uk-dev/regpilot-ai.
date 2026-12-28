@@ -1,13 +1,12 @@
 import {PROVIDERS} from "../connectors/capacity";
 import {Prisma,type AutomationEvent,type EvidenceConnector} from '@prisma/client';
 import {z} from 'zod';
-import {randomUUID} from 'node:crypto';
+import {workspaceSnapshot} from './workspace-snapshot';
 import {db} from './db';
 import {hashValue} from '../regulatory/intelligence';
 import {transaction,DatabaseContention,IntelligenceError} from './intelligence-service';
 import {applyConnectorReaction,ReactionInvalid,ReactionPaused} from './connector-reactions';
 import {connectorsEnabled,connectorProviderEnabled} from './connector-flags';
-import {releaseDispatchLease} from './fair-dispatch';
 import {requireMember,ADMIN} from './workspace-member';
 import type {AuthorizedContext} from './authorization';
 import type {executeScheduledTick} from '../cron-tick.mjs';
@@ -19,64 +18,108 @@ export async function enqueueConnectorEvent(tx:Prisma.TransactionClient,job:Evid
 }
 /** Claim one event per workspace, fairly across workspaces, with database fencing.
  * An optional exact event selector is used by the originating collection only. */
-export async function claimAutomationEvent(exact?:{id:string;organizationId:string}){
- if(!connectorsEnabled())return null;
+async function claimReady(width:number,exact?:{id:string;organizationId:string}){
+ if(!connectorsEnabled())return [];
  const providers=PROVIDERS.filter(connectorProviderEnabled);
- if(!providers.length)return null;
+ if(!providers.length)return [];
  const providerFilter=Prisma.sql`AND EXISTS (SELECT 1 FROM "EvidenceConnector" c WHERE c.id=j."connectorId" AND c."organizationId"=j."organizationId" AND c.provider IN (${Prisma.join(providers)}))`;
- const token=randomUUID(),filter=exact?Prisma.sql`AND j.id=${exact.id}::uuid AND j."organizationId"=${exact.organizationId}::uuid`:Prisma.empty;
- const rows=await db.$queryRaw<AutomationEvent[]>(Prisma.sql`
- WITH lane AS (
+ const filter=exact?Prisma.sql`AND j.id=${exact.id}::uuid AND j."organizationId"=${exact.organizationId}::uuid`:Prisma.empty;
+ return db.$queryRaw<(AutomationEvent&{reclaimed:boolean;lagMs:number})[]>(Prisma.sql`
+ WITH lane AS MATERIALIZED (
   SELECT l."organizationId" FROM "DispatchLane" l
   WHERE l.kind='AUTOMATION' AND (l."leaseUntil" IS NULL OR l."leaseUntil"<=NOW())
    AND NOT EXISTS (SELECT 1 FROM "AutomationEvent" active WHERE active."organizationId"=l."organizationId" AND active.state='PROCESSING' AND active."leaseUntil">NOW())
    AND EXISTS (SELECT 1 FROM "AutomationEvent" j WHERE j."organizationId"=l."organizationId" AND j.state IN ('PENDING','PROCESSING') AND j."availableAt"<=NOW() AND (j."leaseUntil" IS NULL OR j."leaseUntil"<=NOW()) ${filter} ${providerFilter})
-  ORDER BY l."lastDispatchedAt" ASC NULLS FIRST,l."organizationId" FOR UPDATE OF l SKIP LOCKED LIMIT 1
- ), due AS (
-  SELECT j.id FROM "AutomationEvent" j JOIN lane l ON l."organizationId"=j."organizationId"
-  WHERE j.state IN ('PENDING','PROCESSING') AND j."availableAt"<=NOW() AND (j."leaseUntil" IS NULL OR j."leaseUntil"<=NOW()) ${filter} ${providerFilter}
-  ORDER BY j."createdAt",j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
+  ORDER BY l."lastDispatchedAt" ASC NULLS FIRST,l."organizationId" FOR UPDATE OF l SKIP LOCKED LIMIT ${width}
+ ), due AS MATERIALIZED (
+  SELECT pick.id,pick.reclaimed,gen_random_uuid() AS token FROM lane l CROSS JOIN LATERAL (
+   SELECT j.id,(j.state='PROCESSING') AS reclaimed FROM "AutomationEvent" j
+   WHERE j."organizationId"=l."organizationId" AND j.state IN ('PENDING','PROCESSING') AND j."availableAt"<=NOW()
+    AND (j."leaseUntil" IS NULL OR j."leaseUntil"<=NOW()) ${filter} ${providerFilter}
+   ORDER BY j."createdAt",j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
+  ) pick
  ), claimed AS (
-  UPDATE "AutomationEvent" j SET state='PROCESSING',"leaseToken"=${token}::uuid,"leaseUntil"=NOW()+interval '60 seconds',attempts=j.attempts+1,version=j.version+1,"updatedAt"=NOW()
-  FROM due WHERE j.id=due.id RETURNING j.*
+  UPDATE "AutomationEvent" j SET state='PROCESSING',"leaseToken"=due.token,"leaseUntil"=NOW()+interval '60 seconds',attempts=j.attempts+1,version=j.version+1,"updatedAt"=NOW()
+  FROM due WHERE j.id=due.id RETURNING j.*,due.reclaimed,
+   GREATEST(0,TRUNC(EXTRACT(epoch FROM (NOW()-j."availableAt"))*1000))::float8 AS "lagMs"
  ), advanced AS (
-  UPDATE "DispatchLane" l SET "lastDispatchedAt"=clock_timestamp(),"leaseToken"=${token}::uuid,"leaseUntil"=NOW()+interval '60 seconds',"dispatchCount"=l."dispatchCount"+1
+  UPDATE "DispatchLane" l SET "lastDispatchedAt"=clock_timestamp(),"leaseToken"=j."leaseToken","leaseUntil"=j."leaseUntil","dispatchCount"=l."dispatchCount"+1
   FROM claimed j WHERE l."organizationId"=j."organizationId" AND l.kind='AUTOMATION' RETURNING l."organizationId"
  ) SELECT j.* FROM claimed j JOIN advanced a ON a."organizationId"=j."organizationId"`);
- return rows[0]??null;
 }
+export async function claimAutomationEvent(exact?:{id:string;organizationId:string}):Promise<AutomationEvent|null>{
+ return (await claimReady(1,exact))[0]??null;
+}
+
 class AutomationSuperseded extends Error{}
 type Handler=(tx:Prisma.TransactionClient,event:AutomationEvent)=>Promise<'DONE'|'CANCELLED'>;
+type Tx=Prisma.TransactionClient;
+type Owned=AutomationEvent&{configuredById:string;provider:string};
+
+// Take both locks in dispatch order. Read the attempt count and actor from the database.
+async function lockClaim(tx:Tx,event:AutomationEvent){
+ if(!event.leaseToken)throw new AutomationSuperseded();
+ const [current]=await tx.$queryRaw<Owned[]>`
+  WITH lane AS MATERIALIZED (
+   SELECT "organizationId","leaseToken" FROM "DispatchLane" WHERE kind='AUTOMATION'
+    AND "organizationId"=${event.organizationId}::uuid AND "leaseToken"=${event.leaseToken}::uuid
+    AND "leaseUntil">clock_timestamp() FOR UPDATE
+  ) SELECT j.*,c."configuredById",c.provider FROM lane l
+  JOIN "AutomationEvent" j USING ("organizationId","leaseToken")
+  JOIN "EvidenceConnector" c ON c.id=j."connectorId" AND c."organizationId"=j."organizationId"
+  WHERE j.id=${event.id}::uuid AND j.state='PROCESSING' AND j."leaseUntil">clock_timestamp() FOR UPDATE OF j`;
+ if(!current)throw new AutomationSuperseded();
+ return current;
+}
+
+type Settlement={state:'DONE'|'CANCELLED'|'DEAD'|'PENDING';code:string|null;delayMs?:number;refund?:boolean};
+// Last operation in both transactions. Use actual database time after the reaction
+// and audit. A missing release rolls back the entire transaction.
+async function settle(tx:Tx,current:Owned,result:Settlement){
+ const {state,code,delayMs=0,refund=false}=result;
+ const released=await tx.$executeRaw`
+  WITH settled AS (
+   UPDATE "AutomationEvent" SET state=${state},"leaseToken"=NULL,"leaseUntil"=NULL,"lastErrorCode"=${code},
+    "availableAt"=CASE WHEN ${state}='PENDING' THEN clock_timestamp()+${delayMs}::int*interval '1 millisecond' ELSE "availableAt" END,
+    "finishedAt"=CASE WHEN ${state}='PENDING' THEN NULL ELSE clock_timestamp() END,
+    attempts=GREATEST(0,attempts-${refund?1:0}::int),version=version+1,"updatedAt"=clock_timestamp()
+   WHERE id=${current.id}::uuid AND "organizationId"=${current.organizationId}::uuid AND state='PROCESSING'
+    AND "leaseToken"=${current.leaseToken}::uuid AND "leaseUntil">clock_timestamp() RETURNING "organizationId"
+  ) UPDATE "DispatchLane" l SET "leaseToken"=NULL,"leaseUntil"=NULL FROM settled s
+   WHERE l.kind='AUTOMATION' AND l."organizationId"=s."organizationId"
+    AND l."leaseToken"=${current.leaseToken}::uuid AND l."leaseUntil">clock_timestamp()`;
+ if(released!==1)throw new AutomationSuperseded();
+}
+async function recordFailure(event:AutomationEvent,error:unknown){
+ return db.$transaction(async tx=>{
+  const current=await lockClaim(tx,event);
+  if(error instanceof ReactionPaused||error instanceof DatabaseContention){
+   const busy=error instanceof DatabaseContention;
+   await settle(tx,current,{state:'PENDING',refund:true,delayMs:busy?15000:60000,code:busy?'DATABASE_BUSY':'PROVIDER_PAUSED'});
+   return busy?'DATABASE_BUSY':'RETRY_SCHEDULED';
+  }
+  const permanent=error instanceof ReactionInvalid,dead=permanent||current.attempts>=MAX_ATTEMPTS;
+  const delayMs=Math.min(900000,30000*2**Math.min(5,current.attempts-1))+Math.floor(Math.random()*10000);
+  await settle(tx,current,{state:dead?'DEAD':'PENDING',code:permanent?error.code:'AUTOMATION_FAILED',delayMs});
+  return dead?'DEAD':'RETRY_SCHEDULED';
+ });
+}
 export async function executeAutomationEvent(event:AutomationEvent,handler:Handler=applyConnectorReaction){
  try{
-  const connector=await db.evidenceConnector.findFirst({where:{id:event.connectorId,organizationId:event.organizationId},select:{configuredById:true,provider:true}});
-  if(!connector)return 'SUPERSEDED';
-  const ctx:AuthorizedContext={organizationId:event.organizationId,userId:connector.configuredById,role:'ADMIN'};
-  return await transaction(ctx,async tx=>{
-   if(!connectorsEnabled())throw new AutomationSuperseded();
-   const locked=await tx.$queryRaw<AutomationEvent[]>`SELECT * FROM "AutomationEvent" WHERE id=${event.id}::uuid AND "organizationId"=${event.organizationId}::uuid AND state='PROCESSING' AND "leaseToken"=${event.leaseToken}::uuid AND "leaseUntil">NOW() FOR UPDATE`;
-   if(!locked.length)throw new AutomationSuperseded();
-   const current=locked[0];
+  return await transaction({organizationId:event.organizationId},async tx=>{
+   const current=await lockClaim(tx,event);
+   if(!connectorsEnabled()||!connectorProviderEnabled(current.provider))throw new ReactionPaused();
    const state=current.attempts>MAX_ATTEMPTS?'DEAD':await handler(tx,current);
-   if(!connectorsEnabled())throw new AutomationSuperseded();
-   if(!connectorProviderEnabled(connector.provider))throw new ReactionPaused();
-   const ack=await tx.automationEvent.updateMany({where:{id:current.id,organizationId:current.organizationId,state:'PROCESSING',leaseToken:current.leaseToken,leaseUntil:{gt:new Date()}},data:{state,leaseToken:null,leaseUntil:null,finishedAt:new Date(),lastErrorCode:state==='DEAD'?'WORKER_INTERRUPTED':null,version:{increment:1}}});
-   if(!ack.count)throw new AutomationSuperseded();
-   await tx.auditEvent.create({data:{organizationId:ctx.organizationId,actorId:ctx.userId,entityType:'AutomationEvent',entityId:current.id,action:'automation.'+state.toLowerCase(),details:{kind:current.kind,attempt:current.attempts,connectorId:current.connectorId}}});
+   if(!connectorsEnabled()||!connectorProviderEnabled(current.provider))throw new ReactionPaused();
+   await tx.auditEvent.create({data:{organizationId:current.organizationId,actorId:current.configuredById,entityType:'AutomationEvent',entityId:current.id,action:'automation.'+state.toLowerCase(),details:{kind:current.kind,attempt:current.attempts,connectorId:current.connectorId}}});
+   await settle(tx,current,{state,code:state==='DEAD'?'WORKER_INTERRUPTED':null});
    return state;
   },8,'leased-connector');
  }catch(error){
   if(error instanceof AutomationSuperseded)return 'SUPERSEDED';
-  if(error instanceof ReactionPaused||error instanceof DatabaseContention){
-   const busy=error instanceof DatabaseContention;
-   const paused=await db.automationEvent.updateMany({where:{id:event.id,organizationId:event.organizationId,state:'PROCESSING',leaseToken:event.leaseToken,leaseUntil:{gt:new Date()}},data:{state:'PENDING',attempts:Math.max(0,event.attempts-1),leaseToken:null,leaseUntil:null,availableAt:new Date(Date.now()+(busy?15000:60000)),lastErrorCode:busy?'DATABASE_BUSY':'PROVIDER_PAUSED',version:{increment:1}}});
-   if(!paused.count)return 'SUPERSEDED';
-   return busy?'DATABASE_BUSY':'RETRY_SCHEDULED';
-  }
-  const permanent=error instanceof ReactionInvalid,dead=permanent||event.attempts>=MAX_ATTEMPTS;
-  const changed=await db.automationEvent.updateMany({where:{id:event.id,organizationId:event.organizationId,state:'PROCESSING',leaseToken:event.leaseToken,leaseUntil:{gt:new Date()}},data:{state:dead?'DEAD':'PENDING',leaseToken:null,leaseUntil:null,availableAt:new Date(Date.now()+Math.min(900000,30000*2**Math.min(5,event.attempts-1))+Math.floor(Math.random()*10000)),finishedAt:dead?new Date():null,lastErrorCode:permanent?error.code:'AUTOMATION_FAILED',version:{increment:1}}});
-  return changed.count?(dead?'DEAD':'RETRY_SCHEDULED'):'SUPERSEDED';
- }finally{await releaseDispatchLease('AUTOMATION',event);}
+  try{return await recordFailure(event,error);}
+  catch(retryError){if(retryError instanceof AutomationSuperseded)return 'SUPERSEDED';throw retryError;}
+ }
 }
 export async function processConnectorEvent(job:EvidenceConnector){
  const row=await db.automationEvent.findUnique({where:{eventKey:connectorEventKey(job)},select:{id:true,organizationId:true}});
@@ -87,11 +130,37 @@ export const maxConnectorEventsPerTick=512;
 export async function runAutomationBatch(limit=maxConnectorEventsPerTick,parallelism=2,deadline=Date.now()+20000){
  if(!connectorsEnabled())return {processed:0,outcomes:[],disabled:true};
  if(!Number.isInteger(limit)||limit<1||limit>maxConnectorEventsPerTick||!Number.isInteger(parallelism)||parallelism<1||parallelism>4||!Number.isFinite(deadline))throw Error('Invalid automation worker bounds');
- let reserved=0;const outcomes:string[]=[];
- async function worker(){while(connectorsEnabled()&&Date.now()<deadline&&reserved<limit){reserved++;const event=await claimAutomationEvent();if(!event)return;outcomes.push(await executeAutomationEvent(event));}}
- await Promise.all(Array.from({length:parallelism},worker));
+ const started=performance.now(),outcomes:string[]=[],active=new Set<Promise<void>>();
+ let admitted=0,dispatches=0,peakInFlight=0,maxQueueLagMs=0,reclaimed=0;
+ const failures:unknown[]=[];
+ // Refill free slots only. Drain admitted reactions even if one claim fails.
+ try{
+  while(!failures.length&&admitted<limit&&connectorsEnabled()&&Date.now()<deadline){
+   if(active.size===parallelism){await Promise.race(active);continue;}
+   const inFlight=active.size;
+   const events=await claimReady(Math.min(parallelism-inFlight,limit-admitted));
+   dispatches++;
+   if(!events.length){
+    if(!inFlight)break;
+    // A completion during the query may have freed the only busy workspace.
+    if(active.size===inFlight)await Promise.race(active);
+    continue;
+   }
+   for(const event of events){
+    admitted++;
+    if(event.reclaimed)reclaimed++;
+    maxQueueLagMs=Math.max(maxQueueLagMs,event.lagMs);
+    const task:Promise<void>=executeAutomationEvent(event)
+     .then(outcome=>{outcomes.push(outcome);},error=>{failures.push(error);})
+     .finally(()=>{active.delete(task);});
+    active.add(task);
+    peakInFlight=Math.max(peakInFlight,active.size);
+   }
+  }
+ }finally{await Promise.all(active);}
+ if(failures.length)throw failures[0];
  const [pending,dead]=await Promise.all([db.automationEvent.count({where:{state:{in:['PENDING','PROCESSING']}}}),db.automationEvent.count({where:{state:'DEAD'}})]);
- return {processed:outcomes.length,outcomes,attention:dead,limitReached:pending>0,budgetExhausted:Date.now()>=deadline};
+ return {processed:outcomes.length,outcomes,elapsedMs:Math.round(performance.now()-started),dispatches,peakInFlight,maxQueueLagMs,reclaimed,attention:dead,limitReached:pending>0,budgetExhausted:Date.now()>=deadline};
 }
 type Tick=Awaited<ReturnType<typeof executeScheduledTick>>;
 /** Other workers may enqueue while this tick finishes. Include their pending or dead events in health. */
@@ -107,8 +176,7 @@ export async function finalizeAutomationTick<T extends Tick>(result:T,read=async
  }catch{return {...result,ok:false,modules:{...result.modules,automations:{...part,state:'failed',attention:Math.max(part.attention,1)}}};}
 }
 export async function automationHealth(ctx:AuthorizedContext){
- return transaction(ctx,async tx=>{
-  await requireMember(tx,ctx);
+ return workspaceSnapshot(ctx,async tx=>{
   const groups=await tx.automationEvent.groupBy({by:['state'],where:{organizationId:ctx.organizationId},_count:{_all:true},_min:{createdAt:true}});
   const dead=await tx.automationEvent.findMany({where:{organizationId:ctx.organizationId,state:'DEAD'},orderBy:{createdAt:'asc'},take:20,select:{id:true,kind:true,connectorId:true,version:true,attempts:true,replayCount:true,lastErrorCode:true,createdAt:true}});
   const pending=groups.filter(g=>['PENDING','PROCESSING'].includes(g.state));

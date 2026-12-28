@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import type {morningDesk} from '../../../lib/server/morning-service';
 import type {Priority} from '../../../lib/horizon/morning';
 import {workspaceHref} from '../../../lib/client/workspace-context';
+import {DayGuide,type GuideProps} from './day-guide';
 import {ActionReview} from './action-review';
 import css from './desk.module.css';
 
@@ -18,7 +19,7 @@ const feedLabels:Record<string,string>={current:'Current',limited:'Limited resul
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Unable to check the workspace.';
 type Saved={id:string;reused:boolean;title:string};
 
-export function Morning(props:DailyProps){
+export function Morning(props:DailyProps&GuideProps){
  const {org,request}=props;
  const [brief,setBrief]=useState<Brief>(),[tick,refresh]=useState(0),[failure,fail]=useState('');
  const [saved,receipt]=useState<Saved[]>([]);
@@ -31,14 +32,9 @@ export function Morning(props:DailyProps){
   }).catch(e=>{if(!ac.signal.aborted)fail(errorText(e));});
   return ()=>ac.abort();
  },[org,request,tick]);
- const now=new Date();
- return <article className={css.letter}>
-  <small>{now.toLocaleDateString('en-GB',{dateStyle:'full',timeZone:'UTC'})}</small>
-  <h2>My day</h2>
-  <div className={css.dayStats}>
-   {([['overdue','Overdue'],['review','For review'],['gaps','Evidence gaps']] as const).map(([k,label])=>
-    <button key={k} onClick={()=>props.openFolder(k)}><b>{props.counts[k]??'…'}</b>{label}</button>)}
-  </div>
+ return <article className={css.home}>
+  <DayGuide {...props}/>
+  <h2 className={css.moreTitle}>Updates and reviews</h2>
   {props.admin&&<ActionReview key={org} {...props}/>}
   {saved.length>0&&<div role="status" className={css.notice}><strong>{saved.filter(s=>!s.reused).length} created · {saved.filter(s=>s.reused).length} already recorded</strong>
    {saved.map(s=><div key={s.id}><button onClick={()=>props.openTask(s.id)}>Open task · {s.title} →</button></div>)}</div>}
@@ -102,7 +98,7 @@ export function MorningPlan({org,data,members,writable,request,openTask,complete
    <label>Owner<select required value={owner} onChange={e=>{assign(e.target.value);confirm(false);}}>
     <option value="">Choose a member</option>{members.map(({user})=><option key={user.id} value={user.id}>{user.email}</option>)}
    </select></label>
-   <label>Internal target<input type="date" min={utc} max={new Date(Date.now()+365*86400000).toISOString().slice(0,10)} required value={due} onChange={e=>{date(e.target.value);confirm(false);}}/></label>
+   <label>Team due date<input type="date" min={utc} max={new Date(Date.now()+365*86400000).toISOString().slice(0,10)} required value={due} onChange={e=>{date(e.target.value);confirm(false);}}/></label>
   </div>
   <label className={css.check}><input type="checkbox" required checked={confirmed} onChange={e=>confirm(e.target.checked)}/>
    I’ve checked the selection and owner. This creates review work only. Existing tasks keep their owners.</label>
@@ -112,7 +108,8 @@ export function MorningPlan({org,data,members,writable,request,openTask,complete
    <button type="button" onClick={()=>pick(null)}>Cancel</button>
   </div>
  </form>;
- return <>
+ return <details className={css.fold}>
+  <summary>Regulatory updates <span>{hasWarning?'Coverage needs checking':(review?.matched??0)+(review?.matched===1?' match':' matches')} · {texts.gaps.length} source {texts.gaps.length===1?'check':'checks'}</span></summary>
   <section className={css.sourceBar} data-warning={hasWarning}>
    <div><strong>Publication feed · {expired?'Overdue':review?feedLabels[review.state]:'Unavailable'}</strong>
     {review&&<span>{stamp(review.generatedAt)}{review.reserve?' · Recovery collection':''}</span>}</div>
@@ -161,5 +158,5 @@ export function MorningPlan({org,data,members,writable,request,openTask,complete
     {data.outstanding.map(t=><button className={css.metric} key={t.id} onClick={()=>openTask(t.id)}>{t.title} · {t.owner} · {t.dueDate} →</button>)}</>}
    {data.moreTasks&&<p>Showing the first 100 open checks. Search the inbox for the rest.</p>}
   </fieldset>
- </>;
+ </details>;
 }

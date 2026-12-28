@@ -10,6 +10,7 @@ import {TaskProgress} from '../work/task-progress';
 import {searchTools,toolGroups} from '../../components/workspace-tools';
 import {ActionReceipt} from './action-review';
 import {TaskTimer,WeeklyPanel} from './weekly';
+import {findActions,guideStep,shiftDay,dueLabel} from '../../../lib/desk-guide';
 import {Morning} from './morning';
 import {DeskService,TaskTools,type Service} from './services';
 import type {OfficeItem} from '../../../lib/desk-microsoft';
@@ -41,8 +42,8 @@ function Icon({name}:{name:string}){return <svg width="18" height="18" viewBox="
 
 export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request,requestResponse,capture}:Props){
  const href=(path:string,values:Record<string,string>={})=>workspaceHref(path,org,values);
- const [folder,setFolder]=useState<Folder>('open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
- const [day,setDay]=useState(''),[sort,setSort]=useState('recent'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[q,setQ]=useState('');
+ const [folder,setFolder]=useState<Folder>(startWithDay?'mine':'open'),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7));
+ const [day,setDay]=useState(''),[sort,setSort]=useState(startWithDay?'due':'recent'),[page,setPage]=useState(1),[search,setSearch]=useState(''),[q,setQ]=useState('');
  const [flags,setFlags]=useState<string[]>([]),flagKey='regpilot:desk:'+user+':'+org;
  const [selected,select]=useState(''),[serial,reload]=useState(0),[notice,tell]=useState(''),[failure,fail]=useState('');
  const [busy,lock]=useState(false),saving=useRef(false),[mobile,show]=useState<'list'|'read'|'folders'>(startWithDay?'read':'list');
@@ -70,6 +71,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  const current=!readError&&detail?.key===detailKey?detail.data:null;
  const task=current?.task;
  const admin=data?.role==='ADMIN'||data?.role==='OWNER';
+ const [suggesting,suggest]=useState(false);
+ const [attachMode,attach]=useState(false);
  const searchRef=useRef<HTMLInputElement>(null);
  const pane=useRef<HTMLElement>(null);
  useEffect(()=>{if(pane.current)pane.current.scrollTop=0;},[id,creating,tools,service,notice,failure]);
@@ -103,6 +106,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  },[]);
  function go(next:Folder,date=''){
   if(busy)return;
+  attach(false);suggest(false);
   link('');compose(false);changeService(null);launch(false);setFolder(next);setDay(date);if(next==='calendar')setMonth(date.slice(0,7));select('');setPage(1);setSearch('');setQ('');show('list');fail('');tell('');
  }
  function flag(value:string){
@@ -135,13 +139,14 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    const result=payload instanceof FormData?await request('/api/workspace/evidence',{method:'POST',body:payload}):
     await request('/api/workspace/work',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,organizationId:org,...payload})});
    if(operation==='preview'){after?.(result);return;}
+   if(operation==='file'||operation==='create')attach(false);
    if(operation==='create'){
     markOffice('');
     if(result.reused){
      existingId(result.id);tell('Already imported. The original task has been kept.');
      edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});compose(false);return;
     }
-    link('');setFolder('open');setSearch('');setQ('');setSort('recent');setPage(1);select(result.id);
+    link(result.id);setFolder('open');setSearch('');setQ('');setSort('recent');setPage(1);select(result.id);
     compose(false);edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});show('read');
    }
    tell(({create:'Task created.',start:'Task started.',apply:'Changes saved.',file:'File received. Check its scan and review status.'} as Record<string,string>)[operation]);
@@ -149,6 +154,10 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
   }catch(e){fail(message(e)+' Check the saved record before retrying.');}finally{end();}
  }
  function openService(next:Service|'morning'|'weekly'){
+  attach(false);suggest(false);
+  if(next==='morning'){
+   setFolder('mine');setSort('due');setDay('');setSearch('');setQ('');setPage(1);select('');link('');
+  }
   changeService(next);compose(false);launch(false);show('read');tell('');fail('');
  }
  function importItem(item:OfficeItem){
@@ -165,35 +174,78 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
  const source=task?safeWorkSource(task.sourceUrl):null;
  const references=task?researchLinks(task.title+'\n'+(task.notes||'')):[];
  function pick(value:string){if(busy)return;link('');select(value);show('read');compose(false);changeService(null);launch(false);fail('');tell('');}
- return <div className={css.desk} data-pane={mobile}>
+ const home=service==='morning';
+ const actions=home&&suggesting?findActions(search,writable):[];
+ function useShortcut(key:ReturnType<typeof findActions>[number]['key']){
+  suggest(false);setSearch('');setQ('');
+  if(key==='new')newTask();
+  else if(key==='office'||key==='monitor')openService(key);
+  else if(key==='upload'){go('open');attach(true);}
+  else go(key,key==='calendar'?today:'');
+ }
+ const next=current&&current.workflow.stage!=='COMPLETED'?guideStep(current.workflow,writable):null;
+ const reading=current?.sourceObservations?.items[0];
+ const finding=reading?.exceptions[0];
+ function newTask(){
+  if(!writable||busy)return;
+  attach(false);suggest(false);compose(true);changeService(null);launch(false);show('read');fail('');tell('');
+ }
+ function jump(target:string){
+  const section=document.getElementById(target);
+  if(!section)return;
+  if(target==='task-files'){
+   const row=section.querySelector<HTMLDetailsElement>('details[data-reviewable=true]');
+   if(row){row.open=true;row.querySelector('summary')?.focus();row.scrollIntoView({block:'start'});return;}
+  }
+  section.focus();section.scrollIntoView({block:'start'});
+ }
+ const basic:Folder[]=['open','mine','review','calendar','files'];
+ function folderButton(key:Folder){
+  return <button key={key} aria-pressed={!service&&!creating&&!tools&&folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
+    <Icon name={key}/>{folders[key]}<span>{key==='flagged'?flags.length:key==='calendar'||key==='files'?'':data?.counts[key]}</span>
+   </button>;
+ }
+ function serviceButton(k:Service|'morning'|'weekly'){
+  return <button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
+   <Icon name={{morning:'calendar',weekly:'review',report:'tools',monitor:'horizon',office:'open'}[k]}/>{{morning:'My day',weekly:'Weekly results',report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>;
+ }
+ return <div className={css.desk} data-pane={mobile} data-home={home}>
   <header className={css.top}>
    <button type="button" onClick={()=>{changeService(null);launch(true);compose(false);show('read');}} disabled={busy} aria-label="All workspace tools"><Icon name="tools"/></button>
    <b>RegPilot <span>Desk</span></b>
-   <form role="search" onSubmit={e=>{e.preventDefault();if(!busy){link('');setQ(search.trim());setPage(1);select('');show('list');changeService(null);launch(false);compose(false);}}}>
+   <form role="search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))suggest(false);}}
+    onKeyDown={e=>{if(e.key==='Escape'){searchRef.current?.focus();suggest(false);}}}
+    onSubmit={e=>{e.preventDefault();if(!busy){suggest(false);link('');setQ(search.trim());setPage(1);select('');show('list');changeService(null);launch(false);compose(false);}}}>
     <button type="submit" aria-label="Search folder"><Icon name="search"/></button>
-    <input ref={searchRef} type="search" maxLength={120} aria-label="Search this folder" placeholder={folder==="files"?"Search files and tasks":"Search this folder    /"} disabled={busy} value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value){setQ('');setPage(1);}}}/>
+    <input ref={searchRef} type="search" maxLength={120} aria-label={home?"Search my tasks":"Search this folder"} onFocus={()=>suggest(true)} placeholder={home?"Find a task or action, e.g. upload proof":folder==="files"?"Search files and tasks":"Search this folder    /"} disabled={busy} value={search} onChange={e=>{suggest(true);setSearch(e.target.value);if(!e.target.value){setQ('');setPage(1);}}}/>
+    {!!actions.length&&<div className={css.shortcuts} onMouseDown={e=>e.preventDefault()} role="group" aria-label="Suggested actions">
+     {actions.map(a=><button key={a.key} type="button" disabled={busy} onClick={()=>useShortcut(a.key)}>{a.label} <span aria-hidden="true">→</span></button>)}
+     <button type="submit" disabled={busy}>Search my tasks for “{search.trim()}”</button>
+    </div>}
    </form>
    <select aria-label="Organisation" disabled={busy} value={org} onChange={e=>switchOrg(e.target.value)}>{orgs.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>
    <button aria-label="Refresh desk" disabled={busy} onClick={()=>{refresh();if(service==='morning')restart(n=>n+1);}}><Icon name="refresh"/></button>
   </header>
   <nav className={css.side} aria-label="Desk folders">
-   <button className={css.primary} disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');fail('');tell('');}}><Icon name="add"/>New task</button>
-   <small>Daily desk</small>
-   {(['morning','weekly','report','monitor','office'] as const).map(k=><button key={k} disabled={busy} aria-pressed={service===k} onClick={()=>openService(k)}>
-    <Icon name={{morning:'calendar',weekly:'review',report:'tools',monitor:'horizon',office:'open'}[k]}/>{{morning:'My day',weekly:'Weekly results',report:'Daily report',monitor:'Control monitoring',office:'Microsoft 365'}[k]}</button>)}
+   {!home&&writable&&<button className={css.primary} disabled={busy} onClick={newTask}><Icon name="add"/>New task</button>}
    <small>Workspace</small>
-   {(Object.keys(folders) as Folder[]).map(key=><button key={key} aria-pressed={!service&&!creating&&!tools&&folder===key} disabled={busy} onClick={()=>go(key,key==='calendar'?today:'')}>
-      <Icon name={key}/>{folders[key]}<span>{key==='flagged'?flags.length:key==='calendar'||key==='files'?'':data?.counts[key]}</span>
-   </button>)}
-   <small>Shortcuts</small>
-   <a href={href('/horizon')}>Regulatory briefing</a><a href={href('/team/intelligence')}>Impact review</a>
-   <a href={href('/team/briefing')}>Reports</a><a href={href('/team/operations')}>Today</a>
+   {serviceButton('morning')}
+   {basic.map(folderButton)}
+   <small>Tools</small>
+   {serviceButton('office')}{serviceButton('monitor')}{serviceButton('weekly')}
+   <details className={css.moreNav}>
+    <summary>More folders</summary>
+    {(Object.keys(folders) as Folder[]).filter(k=>!basic.includes(k)).map(folderButton)}
+    {serviceButton('report')}
+    <a href={href('/horizon')}>Regulatory briefing</a><a href={href('/team/intelligence')}>Impact review</a>
+    <a href={href('/team/briefing')}>Reports</a><a href={href('/team/operations')}>Today</a>
+   </details>
    <button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(true);show('read');}}><Icon name="tools"/>All tools</button>
    <p>Private pilot · Use fictional or non-sensitive records.</p>
   </nav>
-  <section className={css.list} aria-label="Work list">
+  <section className={css.list} aria-label="Work list" hidden={home}>
    <div className={css.mobile}><button onClick={()=>show('folders')}>Folders</button><button disabled={busy} onClick={()=>openService('morning')}>My day</button>
-    <button disabled={!writable||busy} onClick={()=>{compose(true);changeService(null);launch(false);show('read');}}>＋ New task</button></div>
+    <button disabled={!writable||busy} onClick={newTask}>＋ New task</button></div>
    <div className={css.heading}><h1>{title}</h1>
     <select value={sort} disabled={busy} aria-label="Sort tasks" onChange={e=>{setSort(e.target.value);setPage(1);select('');}}>
      <option value="recent">Latest</option><option value="due">Due date</option>
@@ -208,6 +260,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
     </div>
     <button disabled={busy} onClick={()=>{setMonth(today.slice(0,7));go('calendar',today);}}>Today</button> · Internal targets for open tasks, UTC
    </div>}
+   {attachMode&&<p>Choose the task the file belongs to. Open Evidence and select your PDF or Word document.</p>}
    {folder==='gaps'&&<p>Open tasks without a clean file approved by someone other than the uploader. A file review alone cannot establish compliance.</p>}
    {folder==='horizon'&&<p>Open publication reviews and accepted regulatory follow-ups. Dates are internal targets. <a href={href('/horizon')}>Check the latest briefing ↗</a></p>}
    {folder==='flagged'&&<p>Flags are private to this account and workspace on this device.</p>}
@@ -218,7 +271,7 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
      <button type="button" className={css.summary} disabled={busy} onClick={()=>pick(row.id)}>
       <i>{initial(row.ownerName)}</i>
       <span><span className={css.line}><b>{row.ownerName||'Unassigned'}</b><time data-late={row.status!=='COMPLETE'&&dayKey(row.dueDate)<today}>{format(row.dueDate)}</time></span>
-      <strong>{row.title}</strong><small>{row.category} · {row.status.replaceAll('_',' ').toLowerCase()}{row._count.evidence?' · '+row._count.evidence+' files':''}</small></span>
+      <strong>{row.title}</strong><small>{row.category} · {row.status.replaceAll('_',' ').toLowerCase()}{row._count.evidence?' · '+row._count.evidence+(row._count.evidence===1?' file':' files'):''}</small></span>
      </button>
      <button aria-label={'Flag '+row.title} disabled={busy} className={css.flag} aria-pressed={flags.includes(row.id)} onClick={()=>flag(row.id)}><Icon name="flagged"/></button>
     </article>)}
@@ -228,37 +281,74 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
    </>}
   </section>
   <main ref={pane} className={css.reader}>
-   <div className={css.mobile}><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button></div>
+   <div className={css.mobile}>
+    {home?<><button onClick={()=>show('folders')}>☰ Menu</button><button onClick={()=>go('open')}>Team inbox →</button></>:
+     <><button disabled={busy} onClick={()=>{compose(false);changeService(null);launch(false);show('list');}}>‹ Work list</button>
+      <button disabled={busy} onClick={()=>openService('morning')}>My day</button></>}
+   </div>
    {notice&&<p role="status" className={css.notice}>{notice}</p>}{failure&&<p role="alert" className={css.error}>{failure}</p>}
    {existing&&notice.startsWith('Already imported')&&<p><a href={href('/team/work',{taskId:existing})}>Open original task ↗</a></p>}
    {service==='weekly'?<WeeklyPanel key={org+serial} org={org} request={request}
-     openTask={(value,completed)=>{go(completed?'complete':'open');link(value);select(value);show('read');}}/>:service==='morning'?<Morning key={generation} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
-     openFolder={go} updated={refresh} openTask={value=>{go('open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
+     openTask={(value,completed)=>{go(completed?'complete':'open');link(value);select(value);show('read');}}/>:service==='morning'?<Morning key={generation} actorId={user} items={data?.items??null}
+     today={today} error={listError} retry={refresh} newTask={newTask} admin={admin} requestResponse={requestResponse} org={org} request={request} members={members} writable={writable} counts={data?.counts??{}}
+     openFolder={go} updated={refresh} openTask={value=>{go(data?.items.some(t=>t.id===value)?'mine':'open');link(value);select(value);show('read');}}/>:service?<DeskService key={service+serial} service={service} org={org} request={request} writable={writable} admin={admin} counts={data?.counts??{}} useItem={importItem} openFolder={go}/>:tools?<><h2>All tools</h2><input type="search" className={css.find} placeholder="Search tools and actions" aria-label="Search workspace tools" value={find} onChange={e=>filterTools(e.target.value)}/>
      {(find.trim()?searchTools(find):toolGroups).map(group=><section className={css.tools} key={group.name}><h3>{group.name}</h3>{group.tools.map(t=><a href={href(t.href)} key={t.href}>{t.label} ↗</a>)}</section>)}
      {find.trim()&&!searchTools(find).length&&<p>No tools found. Try a different search.</p>}</>:
-    creating?<form className={css.form} onSubmit={e=>{e.preventDefault();void save('create',officeKey?{...draft,officeKey}:draft);}}>
+    creating?<form className={css.form} onSubmit={e=>{e.preventDefault();const values={...draft,category:draft.category.trim()||'Internal'};void save('create',officeKey?{...values,officeKey}:values);}}>
       <h2>New task</h2>
-      {officeKey&&<p className={css.guidance}>Check the title and notes before sharing them with this organisation. A fingerprint prevents duplicate imports. <button type="button" onClick={()=>{markOffice('');edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});}}>Discard selection</button></p>}
-      <label>Subject<input required maxLength={160} value={draft.title} onChange={e=>edit({...draft,title:e.target.value})}/></label>
+      <p className={css.formHelp}>Choose what needs doing, who will do it and when it’s due.</p>
+      {officeKey&&<p className={css.guidance}>Check the title and notes before sharing them with this organisation. If this item is already a task, we’ll keep the original. <button type="button" onClick={()=>{markOffice('');edit({title:'',assigneeId:'',category:'Internal',dueDate:'',notes:''});}}>Discard selection</button></p>}
+      <label>What needs doing?<input autoFocus required pattern=".*\S.*" placeholder="For example, check the supplier agreement" maxLength={160} value={draft.title} onChange={e=>edit({...draft,title:e.target.value})}/></label>
       {data?.membersLimited&&<p>Showing the first 200 eligible team members.</p>}
       <label>Assign to<select required value={draft.assigneeId} onChange={e=>edit({...draft,assigneeId:e.target.value})}><option value="">Choose a team member</option>{ownerOptions}</select></label>
+      {members.some(m=>m.user.id===user)&&<div className={css.quick}><button type="button" aria-pressed={draft.assigneeId===user} onClick={()=>edit({...draft,assigneeId:user})}>Assign to me</button></div>}
       <label>Due date<input type="date" required min="2000-01-01" max="2100-12-31" value={draft.dueDate} onChange={e=>edit({...draft,dueDate:e.target.value})}/></label>
-      <label>Category<input required maxLength={80} value={draft.category} onChange={e=>edit({...draft,category:e.target.value})}/></label>
-      <label>Notes<textarea rows={6} maxLength={500} value={draft.notes} onChange={e=>edit({...draft,notes:e.target.value})}/></label>
-      <div className={css.actions}><button className={css.primary} disabled={!writable||busy}>Create task</button><button type="button" disabled={busy} onClick={()=>{compose(false);show('list');}}>Close draft</button></div>
+      <div className={css.quick}>{(['Today','Tomorrow','In a week'] as const).map((label,i)=>{
+       const date=shiftDay(today,[0,1,7][i]);
+       return <button type="button" key={label} aria-pressed={draft.dueDate===date} onClick={()=>edit({...draft,dueDate:date})}>{label}</button>;
+      })}</div>
+      <details className={css.moreFields} open={!!officeKey||undefined}>
+      <summary>Category and notes{officeKey?' · check before sharing':' (optional)'}</summary>
+      <label>Category<input placeholder="Internal" maxLength={80} value={draft.category} onChange={e=>edit({...draft,category:e.target.value})}/></label>
+      <label>Notes<textarea rows={4} maxLength={500} value={draft.notes} onChange={e=>edit({...draft,notes:e.target.value})}/></label>
+      </details>
+      <div className={css.actions}><button className={css.primary} disabled={!writable||busy}>{busy?'Saving…':'Create task'}</button><button type="button" disabled={busy} onClick={()=>openService('morning')}>Back to my day</button></div>
     </form>:readError?<p role="alert">{readError}</p>:!task||!current?<p>{id?'Loading task…':'Select a task to read it here.'}</p>:
     <article key={task.id+task.updatedAt} className={css.letter}>
-     <small>{task.category} · {task.status.replaceAll('_',' ')}</small><h2>{task.title}</h2>
+     <small>{task.category} · {task.status==='COMPLETE'?'Completed':dueLabel(task.dueDate,today)}</small><h2>{task.title}</h2>
      <div className={css.by}><i>{initial(task.ownerName)}</i><div><b>{task.ownerName}</b><br/>Internal target {format(task.dueDate)} · Updated {format(task.updatedAt)}</div></div>
+     {task.notes&&<p className={css.notes}>{task.notes}</p>}
+     {current.sourceObservations&&<aside className={css.reason} aria-label="Why this was flagged">
+      <strong>Why this was flagged</strong>
+      {reading?<><p>{finding?finding.label:reading.changed?'The recorded checks changed.':'A connected check needs review.'}</p>
+        {finding&&<p>{finding.nextStep}</p>}
+        <small>Recorded {format(reading.capturedAt)} · Check the current reading before relying on it.</small></>:
+        <p>There’s no verified reading attached. Check the connection before deciding what to do.</p>}
+      {!!current.sourceObservations.unavailable&&<p>Some earlier readings couldn’t be verified.</p>}
+      <button type="button" className={css.secondary} onClick={()=>openService('monitor')}>Check readings →</button>
+     </aside>}
+     {current.workflow.stage==='COMPLETED'&&<div className={css.step}><strong>Work complete</strong>
+      <p>The outcome is recorded. You can check the record below or move on.</p>
+      <button type="button" className={css.primary} onClick={()=>openService('morning')}>See what’s next →</button></div>}
+     {attachMode&&writable&&task.status!=='COMPLETE'&&<section className={css.step} aria-label="Attach proof">
+      <strong>Is this the right task?</strong><p>Check the title and owner before choosing your file.</p>
+      <button className={css.primary} onClick={()=>jump('task-upload')}>Go to files ↓</button>
+     </section>}
+     {!attachMode&&next&&<section className={css.step} aria-label="Next step">
+      <strong>{next.step}</strong><p>{next.hint}</p>
+      {next.target&&((next.target!=='task-files')||(requestResponse&&capture&&task.evidence.some(e=>e.canReview)))?
+       <button className={css.primary} disabled={busy} onClick={()=>jump(next.target!)}>{next.target==='task-files'?'Inspect file':next.target==='task-upload'?'Go to files':'See completion check'} ↓</button>:
+       current.workflow.canAct&&writable?<a href={current.workflow.href}>{current.workflow.label} →</a>:
+       <button className={css.secondary} onClick={()=>jump('task-progress')}>See task progress ↓</button>}
+     </section>}
      <div className={css.actions}>
-      {current.canStart&&<button className={css.primary} disabled={busy} onClick={()=>void save('start',{id,updatedAt:task.updatedAt})}>Start task</button>}
+      {current.canStart&&<button className={css.secondary} disabled={busy} onClick={()=>void save('start',{id,updatedAt:task.updatedAt})}>Start task</button>}
       <button aria-pressed={flags.includes(id)} disabled={busy} onClick={()=>flag(id)}><Icon name="flagged"/>{flags.includes(id)?'Unflag':'Flag'}</button>
       <a href={href('/team/work',{taskId:id})}>Full record ↗</a>
      </div>
      {(current.timed||(current.canStart&&task.assigneeId===user))&&<TaskTimer key={id+serial} org={org} request={request}
       requestResponse={requestResponse} taskId={id} updated={refresh} canStart={current.canStart}/>}
      <TaskTools org={org} task={task}/>
-     <p className={css.notes}>{task.notes||'No notes recorded.'}</p>
      {source&&<a href={source} target="_blank" rel="noreferrer">Open source · {new URL(source).hostname} ↗</a>}
      {admin&&task.intelligenceDecisions?.length>0&&<ActionReceipt org={org} taskId={task.id} request={request} requestResponse={requestResponse}/>}
      {folder==='horizon'&&<section className={css.guidance}>
@@ -277,24 +367,26 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       {references.map(ref=><a key={ref.href} href={ref.href} target="_blank" rel="noopener noreferrer">{ref.label} ↗</a>)}
      </section>}
      {current.canPlan&&<Planning data={current} options={ownerOptions} busy={busy} save={save}/>}
-     <section className={css.files}><h3>Evidence · {task.evidence.length}{current.evidenceLimited?'+':''}</h3>
+     <section className={css.files} id="task-files" tabIndex={-1}><h3>Evidence · {task.evidence.length}{current.evidenceLimited?'+':''}</h3>
       {task.evidence.map(f=><div key={f.id+f.reviewVersion}><a href={href('/team/evidence',{taskId:id,evidenceId:f.id})}>{f.filename} · {f.scanStatus==='CLEAN'?f.reviewStatus.replaceAll('_',' ').toLowerCase():f.scanStatus.replaceAll('_',' ').toLowerCase()}{f.reviewedAt?' · '+format(f.reviewedAt):''} ↗</a>
-       {requestResponse&&capture&&f.scanStatus==='CLEAN'&&<details className={css.record}>
-        <summary>{f.canReview?'Inspect and review':'Inspect document'} · version {f.reviewVersion}</summary>
+       {requestResponse&&capture&&f.scanStatus==='CLEAN'&&<details className={css.record} data-reviewable={f.canReview}>
+        <summary>{f.canReview?'Inspect and review':'Inspect document'} · {f.filename} · version {f.reviewVersion}</summary>
+        {f.canReview&&<p>Read the original first. Then choose a decision and explain why.</p>}
         <button disabled={busy} className={css.secondary} onClick={()=>void fileAction(f)}>Download verified original</button>
         <DocumentReader organizationId={org} evidenceId={f.id} request={requestResponse}/>
         {f.canReview&&<form className={css.decision} onSubmit={e=>{
          e.preventDefault();const form=new FormData(e.currentTarget),decision=form.get('decision');
          if(decision==='APPROVED'||decision==='REJECTED')void fileAction(f,decision,String(form.get('notes')||'').trim());
         }}>
-         <label>Decision<select required name="decision" defaultValue=""><option value="" disabled>Choose an outcome</option><option value="APPROVED">Approve file</option><option value="REJECTED">Reject file</option></select></label>
-         <label>Review rationale<textarea required rows={3} name="notes" minLength={20} maxLength={800} placeholder="Explain the decision in 20–800 characters"/></label>
+         <label>Decision<select required name="decision" defaultValue=""><option value="" disabled>Choose a decision</option><option value="APPROVED">Approve file</option><option value="REJECTED">Reject file</option></select></label>
+         <label>Why did you choose this?<textarea required rows={3} name="notes" minLength={20} maxLength={800} placeholder="Give a reason in 20–800 characters"/></label>
          <label><input required type="checkbox"/> I reviewed this original and confirm my decision.</label>
          <button className={css.primary} disabled={busy}>Save independent review</button>
         </form>}
        </details>}
       </div>)}
-      {writable&&task.status!=='COMPLETE'&&<form onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);form.set('organizationId',org);form.set('obligationId',id);form.set('reuseExactUpload','true');void save('file',form);}}>
+      {writable&&task.status!=='COMPLETE'&&<form id="task-upload" tabIndex={-1} onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);form.set('organizationId',org);form.set('obligationId',id);form.set('reuseExactUpload','true');void save('file',form);}}>
+       <p>Choose a PDF or Word document (.docx), then select Attach evidence. A colleague can review it once the scan is clear.</p>
        <input type="file" aria-label="Choose PDF or Word evidence" required name="file" accept=".pdf,.docx" disabled={busy}/><button disabled={busy}>Attach evidence</button>
       </form>}
      </section>
@@ -310,8 +402,8 @@ export default function Desk({startWithDay=false,org,user,orgs,switchOrg,request
       {current.sourceObservations.unavailable>0&&<p role="alert">Some linked readings could not be verified.</p>}
       <button className={css.secondary} onClick={()=>openService('monitor')}>Check current readings</button>
      </section>}
-     <TaskProgress data={current} canInvite={admin}/>
-     <CompletionPanel organizationId={org} taskId={id} currentStatus={task.status} busy={busy} request={request} beginAction={begin} endAction={end} onStatusChanged={refresh} onCompleted={()=>{tell('Task completed.');refresh();}}/>
+     <div id="task-progress" tabIndex={-1}><TaskProgress data={current} canInvite={admin}/></div>
+     <div id="task-completion" tabIndex={-1}><CompletionPanel organizationId={org} taskId={id} currentStatus={task.status} busy={busy} request={request} beginAction={begin} endAction={end} onStatusChanged={refresh} onCompleted={()=>{tell('Task completed.');refresh();}}/></div>
      <details><summary>Activity history</summary>{current.history.map(event=><p key={event.id}>{format(event.createdAt)} · {event.action.replaceAll('_',' ')}</p>)}{current.historyLimited&&<small>Showing the latest 30 events.</small>}</details>
     </article>}
   </main>

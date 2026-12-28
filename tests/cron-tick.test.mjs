@@ -58,3 +58,7 @@ test("connector telemetry retains measured queue age and bounded collector count
  const result=await executeScheduledTick({connectors:async()=>({processed:12,elapsedMs:450,dispatches:5,peakInFlight:4,maxQueueLagMs:1700,sourceName:'private target'})});
  assert.deepEqual(result.modules.connectors,{state:'completed',processed:12,outcomeCount:0,attention:0,elapsedMs:450,dispatches:5,peakInFlight:4,maxQueueLagMs:1700});
 });
+test('automation telemetry reports bounded numeric fields only',async()=>{
+ const result=await executeScheduledTick({automations:async()=>({processed:2,reclaimed:1,elapsedMs:10,dispatches:2,peakInFlight:2,maxQueueLagMs:-1,leaseToken:'private',organizationId:'sensitive'})});
+ assert.deepEqual(result.modules.automations,{state:'completed',processed:2,outcomeCount:0,attention:0,reclaimed:1,elapsedMs:10,dispatches:2,peakInFlight:2});
+});

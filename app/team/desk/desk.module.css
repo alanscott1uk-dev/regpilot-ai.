@@ -108,11 +108,6 @@
 .files form.decision{display:grid;gap:12px}
 .decision :is(textarea,select){display:block;width:100%;padding:8px;border-radius:7px;border:1px solid #b9c8dc;margin-top:5px}
 
-.dayStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:18px}
-.desk .dayStats button{display:grid;gap:3px;justify-content:start;text-align:left;align-content:start;background:#f0f5fc;color:#345171;font-size:13px;border-top:3px solid #5186bf;padding:11px}
-.desk .dayStats button:first-child{border-color:#c66a42}
-.desk .dayStats button:hover{background:#e0edf9}
-.dayStats b{font-size:24px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
 .sourceBar{padding:14px;border-radius:8px;border:1px solid #c7e6df;background:#edf9f5;color:#19594b}
 .sourceBar[data-warning=true]{background:#fff8eb;border-color:#f1deb5;color:#70421c}
 .sourceBar div{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
@@ -137,7 +132,7 @@
 .plan :is(select,textarea,input[type=date]){display:block;width:100%;border:1px solid #b5c7df;border-radius:6px;padding:9px;margin-top:5px;background:white;min-width:0}
 .check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
 .check input{width:18px;height:18px;margin:2px 0 0;flex-shrink:0;accent-color:var(--blue)}
-@media(max-width:410px){.desk .dayStats button{padding:8px;font-size:12px}.desk .mobile button{padding:8px;font-size:13px}.plan{padding:10px}}
+@media(max-width:410px){.desk .mobile button{padding:8px;font-size:13px}.plan{padding:10px}}
 
 .proposals{margin:20px 0 24px;border:1px solid #cadbed;border-radius:12px;overflow-wrap:anywhere;container-type:inline-size}
 .proposalHead,.proposalRow,.proposals footer,.reviewBlock,.proposals>form,.proposals>p{padding:14px clamp(12px,3.5cqi,22px)}
@@ -188,3 +183,96 @@ ul.caution{padding-left:28px}
 .timeBars>p{font-size:13px;margin:11px 0 0}
 .form label.timerConfirm{display:flex;align-items:flex-start;gap:9px}
 .form label.timerConfirm input{width:17px;height:17px;flex:none;accent-color:var(--blue)}
+
+/* My day keeps the inbox available on demand. */
+@media(min-width:961px){.desk[data-home=true]{grid-template-columns:218px minmax(0,1fr)}}
+.home{max-width:1090px;margin:0 auto;padding:4px 0 30px}
+.dayHead,.taskWhen,.upcoming>div,.desk .upRow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dayHead{margin:0 0 23px;flex-wrap:wrap}
+.dayHead h1{font-size:32px;line-height:1.18;letter-spacing:-1px;margin:4px 0 0}
+.dayHead small{font-size:14px;color:var(--muted)}
+.dayHead button{background:#fff;min-height:44px}
+.dayLayout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(265px,1fr);gap:20px;align-items:start}
+.personal,.team,.fold{background:#fff;border:1px solid var(--edge);border-radius:16px;box-shadow:0 2px 4px #1c427306}
+.personal,.team{min-width:0;overflow:hidden}
+.nextTask{position:relative;padding:clamp(22px,2.3vw,34px);background:linear-gradient(112deg,#163966,#154877);color:white;isolation:isolate;overflow:hidden}
+.nextTask:before,.nextTask:after{content:"";position:absolute;z-index:-1;right:-148px;bottom:-155px;width:340px;height:340px;border:1px solid #9bd0ff30;border-radius:50%;box-shadow:0 0 0 36px #7bc7ff0a,0 0 0 72px #7bc7ff09}
+.nextTask:after{right:-220px;bottom:-112px}
+.taskWhen{font-size:13px;color:#b6f3e6;font-weight:650;flex-wrap:wrap}
+.taskWhen>span{text-transform:uppercase;letter-spacing:.11em;display:flex;align-items:center;gap:9px}
+.taskWhen>span:before{content:"";width:8px;height:8px;background:#7bedd2;border-radius:50%}
+.taskWhen time{padding:4px 10px;color:#fff;border-radius:20px;background:#ffffff1c}
+.taskWhen time[data-late=true]{background:#ffe4d6;color:#8f3217}
+.reader .nextTask h2{margin:20px 0 9px;line-height:1.17;font-size:clamp(23px,2.2vw,31px);color:white;letter-spacing:-.6px}
+.nextTask p{font-size:16px;max-width:46ch;margin:0 0 23px;color:#ecf6ff;line-height:1.5}
+.desk .nextTask button.primary{background:#fff;border:0;color:#12396e;min-height:45px;font-size:15px;padding:10px 18px;gap:20px}
+.desk .nextTask button.primary:hover{background:#dff4ff}
+.upcoming,.team{padding:6px 22px}
+.upcoming>div{padding:8px 0}
+.upcoming>div button,.team button:last-child{color:var(--blue);font-weight:600}
+.desk .upRow,.team button{width:100%;min-height:54px;padding:12px 0;border-radius:0;text-align:left;border-top:1px solid #e6edf6;font-weight:550}
+.upcoming button:hover,.team button:hover,.quick button:hover,.fold summary:hover,.moreNav summary:hover{background:#f1f6fe}
+.upRow time{white-space:nowrap;color:var(--muted);font-weight:400;font-size:13px}
+.upRow time[data-late=true]{color:#993b20}
+.team h2,.reader .moreTitle{font-size:18px;letter-spacing:-.25px;margin:18px 0}
+.team button{justify-content:flex-start;gap:14px;padding:17px 0;font-size:15px}
+.team button b{background:#edf4ff;color:#1a509c;border-radius:10px;display:grid;place-items:center;min-height:42px;min-width:42px;padding:6px;font-size:18px}
+.team button:first-of-type b{background:#fff1e7;color:#9d431c}
+.team button:nth-of-type(2) b{background:#ebf6f1;color:#146554}
+.team button small{display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:2px}
+.team button span:last-child{margin-left:auto;color:#476085;font-size:20px}
+.team button:last-child{font-size:14px;min-height:48px;padding:11px 0}
+.reader .moreTitle{margin:28px 0 12px}
+.fold{margin:10px 0;padding:0 21px;border-radius:12px}
+.fold summary,.moreNav summary{cursor:pointer;min-height:44px;padding:16px 0;font-weight:600;color:var(--ink);font-size:15px}
+.fold>summary span{font-weight:400;color:var(--muted);margin-left:14px;font-size:14px}
+.fold[open]{padding-bottom:15px}
+.moreNav summary{font-weight:500;padding:11px;font-size:14px;color:#2d405e}
+.step{border:1px solid #ccdaee;background:#f1f6ff;padding:17px;border-radius:12px;margin:16px 0}
+.step strong{font-size:18px}
+.step p{margin:5px 0 13px}
+.step button,.quick button,.form button,.files button,.mobile button{min-height:44px}
+.letter [tabindex="-1"]{scroll-margin-top:12px}
+.files input[type=file]{max-width:100%;margin:8px 0}
+.desk .quick{display:flex;gap:8px;flex-wrap:wrap}
+.quick button{border:1px solid #c5d6e8;font-weight:600;color:var(--blue)}
+.quick button[aria-pressed=true]{border-color:var(--blue);background:#e6f0fc}
+.moreFields label{margin-top:12px}
+.moreFields summary{cursor:pointer;padding:10px 0;font-weight:600;color:var(--blue)}
+.formHelp{margin:0;color:var(--muted)}
+.reader>form h2{margin-bottom:0}
+@media(max-width:960px){
+ .reader .mobile{padding:0;margin:0 0 8px;color:var(--blue)}
+ .mobile button,.quick button{padding:8px;font-weight:600}
+ .desk :is(input,textarea,select){font-size:16px}
+ .desk .top select{min-width:76px}
+ .desk .top>button{padding:8px;min-width:36px;min-height:40px}
+}
+@media(max-width:700px){
+ .dayLayout{grid-template-columns:minmax(0,1fr);gap:15px}
+ .dayHead{margin-bottom:15px;gap:8px}
+ .dayHead small{font-size:12px}
+ .dayHead h1{font-size:26px}
+ .dayHead button{font-size:14px}
+ .fold,.upcoming,.team{padding-left:15px;padding-right:15px}
+ .fold>summary span{display:block;margin:4px 0 0 16px;font-size:13px}
+ .team button{padding:11px 0}
+ .team h2{margin:13px 0}
+ .reader{padding:12px}
+ .desk .upRow{flex-wrap:wrap;gap:4px 12px}
+ .nextTask p{font-size:15px}
+ .step{padding:14px}
+}
+@media(max-width:400px){.top b span{display:none}.top b{font-size:16px}.top select{max-width:39vw}.dayHead button{padding:8px}.reader .mobile{margin-bottom:3px}}
+.reason{margin-top:16px;border-left:3px solid #bc6828;padding:14px 16px;background:#fff8ee;color:#634020}
+.reason p{margin:6px 0}
+.reason small{display:block;margin-bottom:10px}
+.reason button{background:white;min-height:44px}
+.upcoming>small{display:block;color:var(--muted);padding:0 0 10px}
+.personal .upcoming>div button{min-height:44px}
+.files .record summary{line-height:1.5;overflow-wrap:anywhere}
+.top form{position:relative}
+.shortcuts{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:4;background:#fff;color:var(--ink);padding:6px;border-radius:10px;border:1px solid var(--edge);box-shadow:0 8px 28px #13325226;max-height:60dvh;overflow-y:auto}
+.shortcuts button{width:100%;text-align:left;justify-content:space-between;min-height:44px;color:var(--blue);font-weight:600;overflow-wrap:anywhere}
+.shortcuts button:last-child{color:var(--muted);font-weight:400;border-top:1px solid var(--edge)}
+.shortcuts button:hover{background:#f1f6fe}

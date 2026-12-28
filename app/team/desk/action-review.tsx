@@ -68,7 +68,9 @@ export function ActionReview(props:DailyProps){
   }catch(e){if(alive.current)fail(message(e));}
   finally{if(alive.current)lock(false);}
  }
- return <section className={css.proposals} aria-label="Proposed actions">
+ return <details className={css.fold}>
+  <summary>Suggested tasks <span>{failure?'Couldn’t load suggestions':choice?'Review in progress':queue?queue.items.length+(queue.limited?'+':'')+' to review · '+queue.ready.length+' ready to check':'Checking…'}</span></summary>
+  <section className={css.proposals} aria-label="Proposed actions">
   <div className={css.proposalHead}>
    <h3 tabIndex={-1} ref={header}>{choice?'Review proposed action':'Proposed actions'}
     {queue&&<span>{queue.items.length}{queue.limited?'+':''}</span>}</h3>
@@ -99,7 +101,7 @@ export function ActionReview(props:DailyProps){
   {plan&&<Proposal key={plan.planHash} {...props} plan={plan} busy={busy} decide={decide}
    switchControl={controlId=>change({runId:plan.impact.runId,key:plan.impact.key,controlId})}/>}
   {failure&&<div className={css.error} role="alert">{failure} <button disabled={busy} onClick={()=>change(choice)}>Reload review</button></div>}
- </section>;
+ </section></details>;
 }
 
 function Proposal({org,plan:p,requestResponse,members,switchControl,busy,decide}:DailyProps&{

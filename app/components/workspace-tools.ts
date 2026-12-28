@@ -11,7 +11,7 @@ export const dailyTools: WorkspaceTool[] = [
   {label:'Regulatory updates', href:'/team/intelligence', icon:'updates', terms:'regulation changes legislation news'},
   {label:'Evidence', href:'/team/evidence', icon:'evidence', terms:'find upload file evidence vault documents review PDF'},
   {label:'Reports', href:'/team/briefing', icon:'reports', terms:'report download export inspection briefing'},
-  {label:'Work desk',href:'/team/desk',icon:'tasks',terms:'calendar inbox daily files flags work desk'}
+  {label:'Work desk',href:'/team/desk',icon:'tasks',terms:'my day calendar inbox daily files flags work desk quick tasks email outlook'}
 ];
 
 export const workspaceTools: WorkspaceTool[] = [

@@ -55,3 +55,4 @@
 .commonActions a:focus-visible::after{outline:3px solid #695092}
 .commonActions p{margin:0;padding:0 15px 14px;color:#575264;font-size:13px;line-height:1.45}
 @media(max-width:680px){.commonActions ul{grid-template-columns:1fr;gap:6px}.commonActions a{padding-top:10px}.commonActions p{padding-bottom:10px}}
+.pageHeading .dayLink{display:inline-block;padding:5px 3px;color:#533f90;font-weight:700;text-decoration:underline;text-underline-offset:3px}
