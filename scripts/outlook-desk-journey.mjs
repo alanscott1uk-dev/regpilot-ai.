@@ -89,11 +89,11 @@ async function account(user,width){
  return page;
 }
 async function layout(page,name){
- const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"],article,main')].some(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+2));
+ const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"],section[aria-label="Follow-up recovery"],article,main')].some(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+2));
  assert.equal(overflow,false,'overflow '+name);
  if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({path:'node_modules/axe-core/axe.min.js'});
  const findings=await page.evaluate(async()=>{
-  const result=await window.axe.run(document.querySelector('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"]'),
+  const result=await window.axe.run(document.querySelector('section[aria-label="Outlook tasks"],section[aria-label="Latest control check"],section[aria-label="Follow-up recovery"]'),
    {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
   return result.violations.map(v=>[v.id,v.nodes.map(n=>n.target)]);
  });
@@ -276,6 +276,54 @@ async function controlJourney(){
  assert.deepEqual(errors,[]);
  console.log('Passed mobile assignment, Teams draft and deep link, independent review, failed check, retest, expiry warning, recovery and receipt');
  await admin.context().close();await staff.context().close();
+ await retryJourney(m);
+}
+async function retryJourney(m){
+ const {claimAutomationEvent,executeAutomationEvent,runAutomationBatch}=await import('../lib/server/automation-queue.ts');
+ const run=await m.collect('FAIL',{},true);
+ const event=await db.automationEvent.findFirstOrThrow({where:{connectorId:m.connectorId,runId:run.id}});
+ for(let attempt=1;attempt<=5;attempt++){
+  await db.automationEvent.update({where:{id:event.id},data:{availableAt:new Date(0)}});
+  const job=await claimAutomationEvent({id:event.id,organizationId:f.a.id});
+  assert.ok(job);
+  const outcome=await executeAutomationEvent(job,async()=>{throw Error('Fictional private provider detail');});
+  assert.equal(outcome,attempt===5?'DEAD':'RETRY_SCHEDULED');
+ }
+ const area=page=>page.getByRole('region',{name:'Follow-up recovery'});
+ const staff=await account(f.editor,390);
+ await staff.getByRole('region',{name:'Team overview'}).waitFor();
+ assert.equal(await area(staff).count(),0);
+ await staff.context().close();
+ const page=await account(f.admin,320);
+ const panel=area(page);
+ await button(panel,'Review follow-ups').click();
+ await panel.getByText('Review access permissions',{exact:true}).waitFor();
+ await button(panel,'Retry follow-up').click();
+ await button(panel,'Cancel').click();
+ assert.equal((await db.automationEvent.findUniqueOrThrow({where:{id:event.id}})).replayCount,0);
+ await button(panel,'Retry follow-up').click();
+ await layout(page,'recovery-confirm-320');
+ const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/workspace/automations'));
+ await button(panel,'Confirm retry').click();
+ assert.equal((await response).status(),200);
+ await panel.getByText('Queued',{exact:true}).waitFor();
+ await page.reload();
+ await button(panel,'Review follow-ups').click();
+ await panel.getByText('Queued',{exact:true}).waitFor();
+ const result=await runAutomationBatch(5,2);
+ assert.deepEqual(result.outcomes,['DONE']);
+ await button(panel,'Refresh status').click();
+ await panel.getByText('Processed',{exact:true}).waitFor();
+ await layout(page,'recovery-done-320');
+ assert.doesNotMatch(await panel.innerText(),/private provider detail|leaseToken|encryptedSecret/);
+ assert.equal(await db.auditEvent.count({where:{entityId:event.id,action:'automation.replay_requested'}}),1);
+ assert.equal(await db.obligation.count({where:{connectorId:m.connectorId,status:'OPEN'}}),1);
+ await button(panel,'Open control tasks →').click();
+ await page.getByText(m.task.title,{exact:true}).first().click();
+ await page.getByRole('region',{name:'Latest control check'}).getByText('One check failed',{exact:true}).waitFor();
+ assert.deepEqual(errors,[]);
+ await page.context().close();
+ console.log('Passed administrator recovery, cancellation, persistent status, one task and fresh human review on mobile');
 }
 try{
  await mkdir('artifacts',{recursive:true});

@@ -36,13 +36,14 @@ class WorkerInvokerTests(unittest.TestCase):
             barrier.wait(timeout=5)
             if slot == 1:
                 raise RuntimeError('credential-and-provider-body-must-not-escape')
-            return {'ok': True, 'state': 'completed', 'modules': {'automations': {'state': 'completed', 'processed': 2, 'private': 'tenant-secret'}}}
+            return {'ok': True, 'state': 'completed', 'modules': {'automations': {'state': 'completed', 'processed': 2, 'maxClaimMs': 351, 'lockDeferrals': 1, 'maxQueryMs': 'tenant-secret', 'private': 'tenant-secret'}}}
         output = io.StringIO()
         with self.env('3'), patch.object(worker, 'read', side_effect=read), contextlib.redirect_stdout(output):
             self.assertEqual(worker.main(), 1)
         self.assertEqual(sorted(slots), [0, 1, 2])
         self.assertEqual(len(token_calls), 1)
         self.assertIn('slot 2 automations completed processed: 2', output.getvalue())
+        self.assertIn('automation runtime {"lockDeferrals": 1, "maxClaimMs": 351}', output.getvalue())
         for secret in ['worker-secret', 'issuer-secret', 'credential-and-provider', 'tenant-secret']:
             self.assertNotIn(secret, output.getvalue())
 

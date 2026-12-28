@@ -308,3 +308,17 @@ ul.caution{padding-left:28px}
 .askAdmin summary{font-weight:650;cursor:pointer;line-height:1.5;padding:10px 0}
 .askAdmin label{display:block;font-weight:600}
 .askAdmin select,.askAdmin button{display:block;min-height:44px;max-width:100%;margin:6px 0 10px;padding:8px;background:#fff;color:#183854;border-radius:8px;border:1px solid #91a6b8}
+.recover{margin:16px 0;padding:15px 18px;border:1px solid #e5c697;border-left:4px solid #a85b0d;border-radius:12px;background:#fffbf4;color:#392a17;overflow-wrap:anywhere;line-height:1.5}
+.recoverTop,.recoverActions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.recoverTop strong{font-size:17px}
+.recover .recoverRow{margin-top:13px;padding:14px 0 0;border-top:1px solid #edd9bb}
+.recover .recoverRow h3{font-size:16px;margin:4px 0 0}
+.recover .recoverRow small{display:block;color:#685131;font-size:13px}
+.recover p{margin:3px 0 8px}
+.recover .recoverTop p{margin:0;color:#655039}
+.recover button,.recover a{min-height:44px;max-width:100%;white-space:normal}
+.recover button.secondary{background:#fff;color:#174e91}
+.recover a{display:inline-flex;align-items:center}
+.recoverConfirm{padding:10px 14px;border:1px solid #e9dbc6;background:white;border-radius:8px}
+.recoverConfirm button{margin:4px 8px 3px 0}
+.recoverActions{justify-content:flex-start;margin-top:14px}

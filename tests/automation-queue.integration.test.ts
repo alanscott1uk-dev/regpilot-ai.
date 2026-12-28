@@ -1,3 +1,5 @@
+import {automationRecovery} from '../lib/server/automation-recovery';
+import {queueQuery,queueTimings} from '../lib/server/queue-budget';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {applyConnectorReaction} from '../lib/server/connector-reactions';
@@ -124,6 +126,11 @@ test('configuration changes and revoked membership cancel queued effects; corrup
   assert.equal(await executeAutomationEvent(await f.claim()),'CANCELLED');
   await f.collect();const corrupt=await f.event();await db.connectorRun.update({where:{id:corrupt.runId!},data:{result:{corrupted:true}}});
   assert.equal(await executeAutomationEvent(await f.claim()),'DEAD');assert.equal((await f.event()).lastErrorCode,'INPUT_INTEGRITY_FAILED');
+  const quarantined=await f.event();
+  const errors=await automationRecovery(f.o);
+  assert.equal(errors.items[0].canRetry,false);
+  assert.match(errors.items[0].reason,/verified/);
+  await assert.rejects(replayAutomationEvent(f.o,quarantined.id,quarantined.version),rejects(409));
   await f.collect();await db.membership.update({where:{organizationId_userId:{organizationId:f.a.id,userId:f.o.userId}},data:{role:'VIEWER'}});
   assert.equal(await executeAutomationEvent(await f.claim()),'CANCELLED');assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),0);
  }finally{await f.cleanup();}
@@ -232,5 +239,112 @@ test('one busy workspace drains in order without exceeding the tick limit',async
   assert.equal(second.processed,2);assert.equal(second.peakInFlight,1);assert.equal(second.limitReached,false);
   assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),1);
   assert.equal(await db.auditEvent.count({where:{organizationId:f.a.id,action:'connector.task_observation'}}),5);
+ }finally{await f.cleanup();}
+});
+
+test('a database lock defers the poll without stranding a claim or consuming an attempt, then the next poll completes once',async t=>{
+ const f=await fixture();
+ try{
+  await f.collect();
+  const before=await f.event();
+  await db.$transaction(async tx=>{
+   // SHARE allows reads but blocks updates even with SKIP LOCKED.
+   await tx.$executeRaw`LOCK TABLE "AutomationEvent" IN SHARE MODE`;
+   const tick=await runAutomationBatch(1,1);
+   assert.equal(tick.processed,0);
+   assert.equal(tick.limitReached,true);
+   assert.equal(tick.lockDeferrals,1);
+   assert.equal(tick.dispatches,1);
+   t.diagnostic(JSON.stringify(tick));
+   assert.equal(await claimAutomationEvent({organizationId:f.a.id,id:before.id}),null);
+  });
+  assert.deepEqual(await f.event(),before);
+  const lane=await db.dispatchLane.findUniqueOrThrow({where:{organizationId_kind:{organizationId:f.a.id,kind:'AUTOMATION'}}});
+  assert.equal(lane.leaseToken,null);
+  assert.equal(lane.dispatchCount,0);
+  const recovered=await runAutomationBatch(1,1);
+  assert.deepEqual(recovered.outcomes,['DONE']);
+  assert.equal(recovered.lockDeferrals,0);
+  assert.equal((await f.event()).attempts,1);
+  assert.equal((await runAutomationBatch(1,1)).processed,0);
+  assert.equal(await db.obligation.count({where:{connectorId:f.saved.id}}),1);
+ }finally{await f.cleanup();}
+});
+
+test('a statement timeout or a late result rolls back writes and propagates unrelated faults',async()=>{
+ const f=await fixture();
+ try{
+  await f.collect();
+  const event=await f.event();
+  const timing=queueTimings();
+  const timed=await queueQuery(async tx=>{
+   await tx.automationEvent.update({where:{id:event.id},data:{attempts:{increment:1}}});
+   await tx.$executeRaw`SELECT pg_sleep(3)`;
+   return 1;
+  },Date.now()+450,timing);
+  assert.equal(timed,null);
+  assert.equal(timing.statementDeferrals,1);
+  assert.deepEqual(await f.event(),event);
+  const late=await queueQuery(async tx=>{
+   await tx.automationEvent.update({where:{id:event.id},data:{attempts:{increment:1}}});
+   await new Promise(resolve=>setTimeout(resolve,650));
+   return 1;
+  },Date.now()+400,timing);
+  assert.equal(late,null);
+  assert.equal(timing.deadlineDeferrals,1);
+  assert.deepEqual(await f.event(),event);
+  await assert.rejects(queueQuery(async()=>{throw Error('Unexpected fixture error');}),/Unexpected fixture error/);
+  await assert.rejects(queueQuery(tx=>tx.$queryRaw`SELECT 1/0`),/division by zero/);
+  assert.equal((await runAutomationBatch(1,1)).processed,1);
+ }finally{await f.cleanup();}
+});
+
+test('a saturated connection pool defers admission without starting a late query',async()=>{
+ const url=new URL(process.env.DATABASE_URL!);
+ url.searchParams.set('connection_limit','1');
+ const child=spawn(process.execPath,['--import','tsx','tests/helpers/queue-capacity.ts'],{env:{...process.env,DATABASE_URL:url.href},timeout:15000});
+ let error='';
+ child.stderr.on('data',bytes=>{error+=String(bytes);});
+ const [code]=await once(child,'exit');
+ assert.equal(code,0,error);
+});
+
+test('recovery lists only overdue or stopped work, rejects stale authority and accepts one concurrent retry',async()=>{
+ const f=await fixture();
+ try{
+  await f.collect();
+  const initial=await f.event();
+  await assert.rejects(automationRecovery(f.ed),rejects(403));
+  await assert.rejects(automationRecovery(f.st),rejects(403));
+  await assert.rejects(automationRecovery(f.o,0),rejects(400));
+  assert.equal((await automationRecovery(f.o)).total,0);
+  const set=(data:Parameters<typeof db.automationEvent.update>[0]['data'])=>db.automationEvent.update({where:{id:initial.id},data});
+  await set({availableAt:new Date(Date.now()-3700000)});
+  assert.equal((await automationRecovery(f.o)).items[0].status,'Delayed');
+  await f.claim();
+  assert.equal((await automationRecovery(f.o)).total,0);
+  await set({leaseUntil:new Date(0)});
+  const interrupted=await automationRecovery(f.o);
+  assert.equal(interrupted.items[0].status,'Interrupted');
+  assert.equal(interrupted.items[0].canRetry,false);
+  const stopped=await set({state:'DEAD',attempts:5,leaseToken:null,leaseUntil:null,lastErrorCode:'WORKER_INTERRUPTED',finishedAt:new Date()});
+  const page=await automationRecovery(f.ad);
+  assert.equal(page.total,1);assert.equal(page.items[0].canRetry,true);
+  assert.doesNotMatch(JSON.stringify(page),/lastErrorCode|fingerprint|leaseToken|encryptedSecret|WORKER_INTERRUPTED|@example/);
+  assert.equal((await automationRecovery(f.out)).total,0);
+  await db.membership.update({where:{organizationId_userId:{organizationId:f.a.id,userId:f.o.userId}},data:{role:'VIEWER'}});
+  assert.equal((await automationRecovery(f.ad)).items[0].canRetry,false);
+  await assert.rejects(replayAutomationEvent(f.ad,stopped.id,stopped.version),rejects(409));
+  await db.membership.update({where:{organizationId_userId:{organizationId:f.a.id,userId:f.o.userId}},data:{role:'OWNER'}});
+  const results=await Promise.allSettled([f.o,f.ad].map(actor=>replayAutomationEvent(actor,stopped.id,stopped.version)));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.filter(r=>r.status==='rejected'&&r.reason.status===409).length,1);
+  const queued=await automationRecovery(f.o);
+  assert.equal(queued.total,0);assert.equal(queued.recent[0].status,'Queued');
+  assert.equal(await db.auditEvent.count({where:{entityId:initial.id,action:'automation.replay_requested'}}),1);
+  await db.dispatchLane.updateMany({where:{organizationId:f.a.id,kind:'AUTOMATION'},data:{leaseUntil:new Date(0)}});
+  assert.deepEqual((await runAutomationBatch(1,1)).outcomes,['DONE']);
+  assert.equal((await automationRecovery(f.o)).recent[0].status,'Processed');
+  assert.equal((await automationRecovery(f.out)).recent.length,0);
  }finally{await f.cleanup();}
 });

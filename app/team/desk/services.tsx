@@ -7,6 +7,7 @@ import {type MicrosoftSetup,type OfficeItem,type OfficeView,taskCalendar,chatDra
 import {workspaceConnectionFilters} from '../../../lib/connectors/health-filters';
 import type {ConnectorHealthItem} from '../../../lib/connectors/health-dashboard.mjs';
 import {pairedReview,type DeskTrial} from '../../../lib/desk-trials';
+import {FollowUpRecovery} from './follow-up-recovery';
 import css from './desk.module.css';
 
 export type Service='office'|'monitor'|'report';
@@ -91,6 +92,7 @@ function MonitorPanel(props:Props){
   }catch(e){tell(reason(e));}finally{lock(false);}
  }
  return <section className={css.letter}><h2>Control monitoring</h2>
+  {props.admin&&<FollowUpRecovery key={props.org} org={props.org} request={props.request} openTasks={()=>props.openFolder('sources')}/>}
  <p>Latest connector readings and follow-ups. This view refreshes every minute while visible.</p>
  <div className={css.actions}><button onClick={()=>props.openFolder('sources')}>Open follow-ups</button>
  <a href={workspaceHref('/team/operations?view=connections',props.org)}>Manage schedules ↗</a></div>

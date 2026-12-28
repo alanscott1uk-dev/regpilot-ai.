@@ -62,3 +62,8 @@ test('automation telemetry reports bounded numeric fields only',async()=>{
  const result=await executeScheduledTick({automations:async()=>({processed:2,reclaimed:1,elapsedMs:10,dispatches:2,peakInFlight:2,maxQueueLagMs:-1,leaseToken:'private',organizationId:'sensitive'})});
  assert.deepEqual(result.modules.automations,{state:'completed',processed:2,outcomeCount:0,attention:0,reclaimed:1,elapsedMs:10,dispatches:2,peakInFlight:2});
 });
+test('automation worker timings and deferrals stay numeric and distinguish backlog from a completed poll',async()=>{
+ const timing={maxClaimMs:402,maxAdmissionMs:43,maxQueryMs:354,poolDeferrals:0,lockDeferrals:1,statementDeferrals:0};
+ const tick=await executeScheduledTick({automations:async()=>({processed:0,limitReached:true,...timing,deadlineDeferrals:'private',query:'hidden'})});
+ assert.deepEqual(tick.modules.automations,{state:'backlog',attention:0,processed:0,outcomeCount:0,...timing});
+});

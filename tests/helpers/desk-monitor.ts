@@ -19,14 +19,14 @@ export async function monitorFixture(x:Awaited<ReturnType<typeof assuranceFixtur
   token:'github_pat_'+'x'.repeat(32),enabled:true,intervalHours:24};
  const connector=await saveConnector(x.o,config);
  const connectorId=connector.id;
- async function collect(status:'FAIL'|'UNKNOWN'|'PASS',override:Partial<Observation>={}){
+ async function collect(status:'FAIL'|'UNKNOWN'|'PASS',override:Partial<Observation>={},deferAutomation=false){
   await db.evidenceConnector.update({where:{id:connectorId},data:{nextRunAt:new Date(0)}});
   const job=await claimConnector();
   if(job?.id!==connectorId)throw Error('Use an isolated test database');
   const sample:Observation={engine:'permissions-fixture-1',sourceUrl:'https://example.invalid/policy',
    capturedAt:new Date().toISOString(),checks:[{id:'access',label:'Access approval',status,observed:status,
     nextStep:'Remove the unexpected access and check the permissions again.'}],limitations:['Fictional fixture'],...override};
-  await executeConnector(job,async()=>sample);
+  await executeConnector(job,async()=>sample,{deferAutomation});
   return db.connectorRun.findFirstOrThrow({where:{organizationId,connectorId},orderBy:[{capturedAt:'desc'},{id:'desc'}]});
  }
  const first=await collect('FAIL');

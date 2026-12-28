@@ -5,6 +5,7 @@ import type {Priority} from '../../../lib/horizon/morning';
 import {workspaceHref} from '../../../lib/client/workspace-context';
 import {DayGuide,type GuideProps} from './day-guide';
 import {ActionReview} from './action-review';
+import {FollowUpRecovery} from './follow-up-recovery';
 import css from './desk.module.css';
 
 type Brief=Awaited<ReturnType<typeof morningDesk>>;
@@ -34,6 +35,7 @@ export function Morning(props:DailyProps&GuideProps){
  },[org,request,tick]);
  return <article className={css.home}>
   <DayGuide {...props}/>
+  {props.admin&&<FollowUpRecovery key={props.org} org={props.org} request={props.request} openTasks={()=>props.openFolder('sources')}/>}
   <h2 className={css.moreTitle}>Updates and reviews</h2>
   {props.admin&&<ActionReview key={org} {...props}/>}
   {saved.length>0&&<div role="status" className={css.notice}><strong>{saved.filter(s=>!s.reused).length} created · {saved.filter(s=>s.reused).length} already recorded</strong>
